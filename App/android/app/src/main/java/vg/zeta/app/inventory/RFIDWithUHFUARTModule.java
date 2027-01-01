@@ -4,9 +4,6 @@ import static android.content.Context.AUDIO_SERVICE;
 
 import android.media.AudioManager;
 import android.media.SoundPool;
-import android.os.AsyncTask;
-import android.os.Message;
-import android.text.TextUtils;
 
 import com.facebook.react.bridge.Arguments;
 import com.facebook.react.bridge.Promise;
@@ -17,27 +14,24 @@ import com.facebook.react.bridge.ReadableArray;
 import com.facebook.react.bridge.WritableArray;
 import com.facebook.react.bridge.WritableMap;
 import com.facebook.react.modules.core.DeviceEventManagerModule;
-import com.rscja.deviceapi.RFIDWithUHFUART;
-import com.rscja.deviceapi.entity.UHFTAGInfo;
-import com.rscja.deviceapi.interfaces.IUHF;
-import com.rscja.deviceapi.interfaces.IUHFLocationCallback;
+import com.seuic.uhf.EPC;
+import com.seuic.uhf.UHFService;
 
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
+/** SEUIC (AUTOID UTouch 2) version. Same JS interface as the original Chainway module. */
 public class RFIDWithUHFUARTModule extends ReactContextBaseJavaModule {
 
-  ReactApplicationContext context;
-  public RFIDWithUHFUART uhfReader;
-  public Set<String> scannedTags = new HashSet<String>();
-  public Set<String> soundOnlyForEpcsSet = new HashSet<String>();
-
-  private int scanRate = 10;
-  private int scanEventRate = 100;
-  private boolean scanIsLocate;
-
-  private static final String TAG = "RFIDWithUHFUARTModule";
+  private final ReactApplicationContext context;
+  private UHFService reader;
+  private volatile boolean running;
+  private Thread worker;
+  private final Set<String> scannedTags = new HashSet<String>();
+  private Set<Object> soundOnlyForEpcs = new HashSet<Object>();
 
   RFIDWithUHFUARTModule(ReactApplicationContext context) {
     super(context);
@@ -49,504 +43,287 @@ public class RFIDWithUHFUARTModule extends ReactContextBaseJavaModule {
     return "RFIDWithUHFUARTModule";
   }
 
-  @ReactMethod
-  public void init(Promise promise) {
-    InitTask initTask = new InitTask();
-    initTask.setPromise(promise);
+  private interface Op {
+    Object run() throws Exception;
+  }
+
+  /** Runs an operation and settles the promise exactly once. Catches Errors too (missing library). */
+  private void run(Promise promise, Op op) {
     try {
-      if (uhfReader == null) uhfReader = RFIDWithUHFUART.getInstance();
-      initSound();
-      initTask.execute();
-    } catch (Exception e) {
-      promise.reject(e.getMessage(), new Throwable(e.getMessage()));
+      promise.resolve(op.run());
+    } catch (Throwable e) {
+      promise.reject("SEUIC_UHF", e.getClass().getSimpleName() + ": " + e.getMessage(), e);
     }
   }
 
-  public void prepareOperation() {}
-  public void prepareStartScan() {}
+  private static void check(boolean ok, String message) throws Exception {
+    if (!ok) throw new Exception(message);
+  }
 
-  public class InitTask extends AsyncTask<String, Integer, Boolean> {
-    private Promise promise;
+  private UHFService reader() throws Exception {
+    check(reader != null && reader.isOpen(), "UHF reader is not open");
+    return reader;
+  }
 
-    protected void setPromise(Promise p){
-      this.promise = p;
-    }
-
-    @Override
-    protected void onPreExecute() {
-      super.onPreExecute();
-    }
-
-    @Override
-    protected Boolean doInBackground(String... params) {
-      try {
-        // uhfReader.free();
-        return uhfReader.init();
-      } catch (Exception e) {
-        promise.reject(e.getMessage(), new Throwable(e.getMessage()));
+  @ReactMethod
+  public void init(final Promise promise) {
+    new Thread(() -> run(promise, () -> {
+      synchronized (this) {
+        if (reader == null) reader = UHFService.getInstance(context);
+        check(reader != null, "UHF service not available");
+        if (!reader.isOpen()) check(reader.open(), "UHF reader init failed");
+        if (soundPool1 == null) initSound();
       }
-      return false;
-    }
-
-    @Override
-    protected void onPostExecute(Boolean result) {
-      super.onPostExecute(result);
-      try {
-        if (result) {
-          // uhfReader.setPower(28);
-          // uhfReader.setEPCMode();
-          promise.resolve(true);
-        } else {
-          promise.reject("UHF reader init failed", new Throwable("UHF reader init failed"));
-        }
-      } catch (Exception e) {
-        promise.reject(e.getMessage(), new Throwable(e.getMessage()));
-      }
-    }
+      return true;
+    })).start();
   }
 
   @ReactMethod
   public void free(Promise promise) {
-    try {
-      if (uhfReader == null) uhfReader = RFIDWithUHFUART.getInstance();
-      prepareOperation();
-      boolean result = uhfReader.free();
-      if (result) {
-        promise.resolve(true);
-      } else {
-        promise.reject(new Throwable("UHF reader free failed"));
-      }
+    run(promise, () -> {
+      stopWorker();
+      if (reader != null) reader.close();
       releaseSoundPool();
-    } catch (Exception e) {
-      promise.reject(e.getMessage(), e);
-    }
+      return true;
+    });
   }
 
   @ReactMethod
   public void isPowerOn(Promise promise) {
-    try {
-      if (uhfReader == null) uhfReader = RFIDWithUHFUART.getInstance();
-      prepareOperation();
-      promise.resolve(uhfReader.isPowerOn());
-    } catch (Exception e) {
-      promise.reject(e.getMessage(), e);
-    }
+    run(promise, () -> reader != null && reader.isOpen());
   }
 
   @ReactMethod
   public void isWorking(Promise promise) {
-    try {
-      prepareOperation();
-      promise.resolve(uhfReader.isWorking());
-    } catch (Exception e) {
-      promise.reject(e.getMessage(), e);
-    }
+    run(promise, () -> running);
   }
 
   @ReactMethod
   public void getFrequencyMode(Promise promise) {
-    try {
-      prepareOperation();
-      int result = uhfReader.getFrequencyMode();
-      promise.resolve(result);
-    } catch (Exception e) {
-      promise.reject(e.getMessage(), e);
-    }
+    run(promise, () -> -1);
   }
 
   @ReactMethod
   public void setFrequencyMode(int mode, Promise promise) {
-    try {
-      prepareOperation();
-      boolean result = uhfReader.setFrequencyMode(mode);
-      if (result) {
-        promise.resolve(true);
-      } else {
-        promise.reject(new Throwable("setFrequencyMode returned false"));
-      }
-    } catch (Exception e) {
-      promise.reject(e.getMessage(), e);
-    }
+    promise.reject("SEUIC_UHF", "Change the region in the SEUIC settings app instead");
   }
 
   @ReactMethod
-  public void setPower(int p, Promise promise) {
-    try {
-      boolean result = uhfReader.setPower(p);
-      if (!result) promise.reject(new Throwable("setPower returned false"));
-    } catch (Exception e) {
-      promise.reject(e);
+  public void setFeedbackMinimumDelay(int ms) {}
+
+  @ReactMethod
+  public void setPower(int power, Promise promise) {
+    run(promise, () -> {
+      check(reader().setPower(power), "setPower returned false");
+      return power;
+    });
+  }
+
+  private static String hex(byte[] bytes, int length) {
+    StringBuilder s = new StringBuilder();
+    for (int i = 0; i < length; i++) s.append(String.format(Locale.US, "%02X", bytes[i] & 0xff));
+    return s.toString();
+  }
+
+  private static byte[] bytes(String hex) throws Exception {
+    check(hex.length() % 2 == 0 && hex.matches("[0-9a-fA-F]*"), "Invalid hex data");
+    byte[] out = new byte[hex.length() / 2];
+    for (int i = 0; i < out.length; i++) {
+      out[i] = (byte) Integer.parseInt(hex.substring(i * 2, i * 2 + 2), 16);
     }
+    return out;
+  }
+
+  /** Only "EPC starts with" filters are supported for now. */
+  private static String filterPrefix(boolean enabled, int bank, int ptr, int len, String data)
+      throws Exception {
+    if (!enabled) return "";
+    check(bank == 1 && ptr == 32 && len % 4 == 0 && len / 4 <= data.length(),
+        "Only EPC filters are supported on SEUIC for now");
+    return data.substring(0, len / 4).toUpperCase(Locale.US);
+  }
+
+  private interface TagHandler {
+    void tags(List<EPC> newlyRead);
+  }
+
+  private synchronized void startWorker(int interval, TagHandler handler) throws Exception {
+    stopWorker();
+    UHFService r = reader();
+    r.setParameters(UHFService.PARAMETER_CLEAR_EPCLIST_WHEN_START_INVENTORY, 1);
+    check(r.inventoryStart(), "inventoryStart returned false");
+    running = true;
+    worker = new Thread(() -> {
+      HashMap<String, Integer> counts = new HashMap<String, Integer>();
+      while (running) {
+        try {
+          Thread.sleep(interval);
+          List<EPC> fresh = new java.util.ArrayList<EPC>();
+          for (EPC tag : r.getTagIDs()) {
+            String epc = hex(tag.id, tag.len);
+            Integer before = counts.put(epc, tag.count);
+            if (before == null || before != tag.count) fresh.add(tag);
+          }
+          if (running && !fresh.isEmpty()) handler.tags(fresh);
+        } catch (InterruptedException e) {
+          return;
+        } catch (Throwable e) {
+          android.util.Log.e("SEUIC_UHF", "inventory loop", e);
+        }
+      }
+    });
+    worker.start();
+  }
+
+  private synchronized void stopWorker() throws Exception {
+    boolean wasRunning = running;
+    running = false;
+    if (worker != null) {
+      worker.interrupt();
+      worker.join(1000);
+      worker = null;
+    }
+    if (wasRunning) check(reader().inventoryStop(), "inventoryStop returned false");
+  }
+
+  private void emit(String name, Object data) {
+    context.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter.class).emit(name, data);
   }
 
   @ReactMethod
-  public void startScan(
-          int power,
-          boolean enableFilter,
-          int filterBank,
-          int filterPtr,
-          int filterLen,
-          String filterData,
-          int rate,
-          int eventRate,
-          boolean isLocate,
-          boolean playSound,
-          boolean enableReaderSound,
-          ReadableArray scannedEpcs,
-          ReadableArray soundOnlyForEpcs,
-          Promise promise
-  ) {
-    scanRate = rate;
-    scanEventRate = eventRate;
-    scanIsLocate = isLocate;
-    if (scannedEpcs.size() > 0) {
-      scannedTags = new HashSet(scannedEpcs.toArrayList());
-    }
-    if (soundOnlyForEpcs.size() > 0) {
-      soundOnlyForEpcsSet = new HashSet(soundOnlyForEpcs.toArrayList());
-    } else {
-      soundOnlyForEpcsSet = new HashSet();
-    }
-    try {
-      prepareStartScan();
-      this.playSoundFlag = playSound;
-      if (!uhfReader.setPower(power)) {
-        promise.reject(new Throwable("setPower returned false"));
-        return;
+  public void startScan(int power, boolean enableFilter, int filterBank, int filterPtr,
+      int filterLen, String filterData, int rate, int eventRate, boolean isLocate,
+      boolean playSound, boolean enableReaderSound, ReadableArray scannedEpcs,
+      ReadableArray soundOnly, Promise promise) {
+    run(promise, () -> {
+      String prefix = filterPrefix(enableFilter, filterBank, filterPtr, filterLen, filterData);
+      check(reader().setPower(power), "setPower returned false");
+      playSoundFlag = playSound;
+      synchronized (scannedTags) {
+        for (Object epc : scannedEpcs.toArrayList()) scannedTags.add((String) epc);
       }
-
-      if (enableFilter) {
-        if (!(uhfReader.setFilter(filterBank, filterPtr, filterLen, filterData))) {
-          promise.reject(new Throwable("setFilter returned false"));
-          return;
-        }
-      } else {
-        String filterDataStr = "";
-        if (!(uhfReader.setFilter(RFIDWithUHFUART.Bank_EPC, 0, 0, filterDataStr) &&
-                uhfReader.setFilter(RFIDWithUHFUART.Bank_TID, 0, 0, filterDataStr) &&
-                uhfReader.setFilter(RFIDWithUHFUART.Bank_USER, 0, 0, filterDataStr)
-        )) {
-          promise.reject(new Throwable("setFilter returned false"));
-          return;
-        }
-      }
-
-      boolean started = uhfReader.startInventoryTag();
-      if (!started) {
-        promise.reject(new Throwable("startInventoryTag returned false"));
-        return;
-      }
-
-      keepScanTagFlag = true;
-      new ScanTagThread().start();
-    } catch (Exception e) {
-      promise.reject(e);
-    }
-
-    promise.resolve(true);
-  }
-
-
-  public boolean keepScanTagFlag = false;
-
-  class ScanTagThread extends Thread {
-    public void run() {
-      UHFTAGInfo tagData;
-      Message msg;
-      WritableArray arr = Arguments.createArray();
-      long lastEventEmittedAt = 0;
-      while (keepScanTagFlag) {
-        tagData = uhfReader.readTagFromBuffer();
-        if (tagData != null) {
-          WritableMap payload = Arguments.createMap();
-          payload.putString("tid", tagData.getTid());
-          payload.putString("epc", tagData.getEPC());
-          payload.putString("rssi", tagData.getRssi());
-
-          arr.pushMap(payload);
-
-          String epc = tagData.getEPC();
-
-          if (playSoundFlag && (soundOnlyForEpcsSet.size() <= 0 || soundOnlyForEpcsSet.contains(epc))) {
-            if (scanIsLocate) {
-              playSound(2);
-            } else {
-              if (scannedTags.contains(epc)) {
-                playSound(2);
-              } else {
-                playSound(1);
-              }
-            }
+      soundOnlyForEpcs = new HashSet<Object>(soundOnly.toArrayList());
+      startWorker(Math.max(eventRate, 50), tags -> {
+        WritableArray out = Arguments.createArray();
+        int sound = 0;
+        for (EPC tag : tags) {
+          String epc = hex(tag.id, tag.len);
+          if (!epc.startsWith(prefix)) continue;
+          WritableMap map = Arguments.createMap();
+          map.putString("epc", epc);
+          map.putString("rssi", String.valueOf(tag.rssi));
+          out.pushMap(map);
+          boolean isNew;
+          synchronized (scannedTags) {
+            isNew = !isLocate && scannedTags.add(epc);
           }
-
-          if (!scanIsLocate) scannedTags.add(epc);
-
-          try {
-            Thread.sleep(scanRate);
-          } catch (InterruptedException e) {
-            e.printStackTrace();
+          if (soundOnlyForEpcs.isEmpty() || soundOnlyForEpcs.contains(epc)) {
+            sound = (isNew || sound == 1) ? 1 : 2;
           }
         }
-
-        long currentTime = System.currentTimeMillis();
-
-        if (currentTime - lastEventEmittedAt > scanEventRate) {
-          getReactApplicationContext()
-                  .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter.class)
-                  .emit("uhfScanData", arr);
-          arr = Arguments.createArray();
-          lastEventEmittedAt = currentTime;
-        }
-      }
-
-      if (arr.size() > 0) {
-        getReactApplicationContext()
-                .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter.class)
-                .emit("uhfScanData", arr);
-      }
-    }
+        if (playSoundFlag && sound != 0) playSound(sound);
+        if (out.size() > 0) emit("uhfScanData", out);
+      });
+      return true;
+    });
   }
 
   @ReactMethod
   public void stopScan(Promise promise) {
-    try {
-      keepScanTagFlag = false;
-
-      if (!uhfReader.stopInventory()) {
-        promise.reject(new Throwable("stopInventory returned false"));
-        return;
-      }
-    } catch (Exception e) {
-      promise.reject(e);
-    }
-
-    promise.resolve(true);
+    run(promise, () -> {
+      stopWorker();
+      return true;
+    });
   }
 
   @ReactMethod
   public void clearScannedTags(Promise promise) {
-    try {
-      scannedTags.clear();
-    } catch (Exception e) {
-      promise.reject(e);
-    }
-
-    promise.resolve(true);
+    run(promise, () -> {
+      synchronized (scannedTags) {
+        scannedTags.clear();
+      }
+      return true;
+    });
   }
 
   @ReactMethod
   public void startLocate(String epc, int power, boolean playSound, Promise promise) {
-    try {
-      prepareOperation();
-      this.playSoundFlag = playSound;
-      if (!uhfReader.setPower(power)) {
-        promise.reject(new Throwable("setPower returned false"));
-        return;
-      }
-
-      boolean result = uhfReader.startLocation(context, epc, IUHF.Bank_EPC,32, new IUHFLocationCallback() {
-        @Override
-        public void getLocationValue(int value) {
-          getReactApplicationContext()
-                  .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter.class)
-                  .emit("uhfLocateValue", value);
-          if (playSoundFlag) {
-            playSound(2);
-          }
+    run(promise, () -> {
+      check(reader().setPower(power), "setPower returned false");
+      playSoundFlag = playSound;
+      startWorker(100, tags -> {
+        for (EPC tag : tags) {
+          if (!hex(tag.id, tag.len).equalsIgnoreCase(epc)) continue;
+          // Rough 0-100 "closeness" value. Assumes RSSI in dBm; tune after testing.
+          int value = tag.rssi < 0 ? (tag.rssi + 80) * 2 : tag.rssi;
+          emit("uhfLocateValue", Math.max(0, Math.min(100, value)));
+          if (playSoundFlag) playSound(2);
         }
       });
-
-      if (!result) {
-        promise.reject("startLocation returned false", new Throwable("startLocation returned false"));
-      } else {
-        promise.resolve(true);
-      }
-    } catch (Exception e) {
-      promise.reject(e);
-    }
+      return true;
+    });
   }
 
   @ReactMethod
   public void stopLocate(Promise promise) {
-    try {
-      prepareOperation();
-      boolean result = uhfReader.stopLocation();
-      if (!result) {
-        promise.reject("stopLocation returned false", new Throwable("stopLocation returned false"));
-      } else {
-        promise.resolve(true);
-      }
-    } catch (Exception e) {
-      promise.reject(e);
+    stopScan(promise);
+  }
+
+  /** SEUIC selects the tag by its EPC, so without a filter we first find one tag. */
+  private byte[] target(boolean enableFilter, int bank, int ptr, int len, String data)
+      throws Exception {
+    if (enableFilter) {
+      String prefix = filterPrefix(true, bank, ptr, len, data);
+      return bytes(prefix);
     }
+    EPC tag = new EPC();
+    check(reader().inventoryOnce(tag, 500), "No tag found");
+    byte[] id = new byte[tag.len];
+    System.arraycopy(tag.id, 0, id, 0, tag.len);
+    return id;
   }
 
   @ReactMethod
-  public void read(
-          int power,
-          int bank,
-          int ptr,
-          int cnt,
-          String pwd,
-          boolean enableFilter,
-          int filterBank,
-          int filterPtr,
-          int filterLen,
-          String filterData,
-          boolean playSound,
-          Promise promise
-  ) {
-    try {
-      prepareOperation();
-      this.playSoundFlag = playSound;
-      if (!uhfReader.setPower(power)) {
-        promise.reject(new Throwable("setPower returned false"));
-        return;
-      }
-
-      String data;
-      if (enableFilter) {
-        data = uhfReader.readData(pwd,
-                filterBank,
-                filterPtr,
-                filterLen,
-                filterData,
-                bank,
-                ptr,
-                cnt
-        );
-      } else {
-        data = uhfReader.readData(pwd, bank, ptr, cnt);
-      }
-
-      if (!TextUtils.isEmpty(data)) {
-        promise.resolve(data);
-
-        if (this.playSoundFlag) {
-          playSound(1);
-        }
-      } else {
-        promise.reject("fail", new Throwable("fail"));
-
-        if (this.playSoundFlag) {
-          playSound(3);
-        }
-      }
-    } catch (Exception e) {
-      promise.reject(e);
-    }
+  public void read(int power, int bank, int ptr, int cnt, String pwd, boolean enableFilter,
+      int filterBank, int filterPtr, int filterLen, String filterData, boolean playSound,
+      Promise promise) {
+    run(promise, () -> {
+      playSoundFlag = playSound;
+      check(reader().setPower(power), "setPower returned false");
+      byte[] epc = target(enableFilter, filterBank, filterPtr, filterLen, filterData);
+      // SEUIC offsets and lengths are assumed to be in bytes (the app uses 16-bit words).
+      byte[] out = new byte[cnt * 2];
+      boolean ok = reader().readTagData(epc, bytes(pwd), bank, ptr * 2, cnt * 2, out);
+      if (playSound) playSound(ok ? 1 : 3);
+      check(ok, "readTagData returned false");
+      return hex(out, out.length);
+    });
   }
 
   @ReactMethod
-  public void write(
-          int power,
-          int bank,
-          int ptr,
-          int cnt,
-          String pwd,
-          String data,
-          boolean enableFilter,
-          int filterBank,
-          int filterPtr,
-          int filterLen,
-          String filterData,
-          boolean playSound,
-          Promise promise
-  ) {
-    try {
-      prepareOperation();
-      this.playSoundFlag = playSound;
-      if (!uhfReader.setPower(power)) {
-        promise.reject(new Throwable("setPower returned false"));
-        return;
-      }
-
-      boolean result;
-
-      if (enableFilter) {
-        result = uhfReader.writeData(pwd,
-                filterBank,
-                filterPtr,
-                filterLen,
-                filterData,
-                bank,
-                ptr,
-                cnt,
-                data
-        );
-      } else {
-        result = uhfReader.writeData(pwd, bank, ptr, cnt, data);
-      }
-
-      if (result) {
-        promise.resolve(data);
-
-        if (this.playSoundFlag) {
-          playSound(1);
-        }
-      } else {
-        promise.reject(new Throwable("writeData returned false"));
-
-        if (this.playSoundFlag) {
-          playSound(3);
-        }
-      }
-    } catch (Exception e) {
-      promise.reject(e);
-    }
+  public void write(int power, int bank, int ptr, int cnt, String pwd, String data,
+      boolean enableFilter, int filterBank, int filterPtr, int filterLen, String filterData,
+      boolean playSound, Promise promise) {
+    run(promise, () -> {
+      playSoundFlag = playSound;
+      // Safety: no password writes until reading and EPC writing are verified on the device.
+      check(bank == 1 || bank == 3, "Writing this memory bank is disabled in this test build");
+      byte[] value = bytes(data);
+      check(value.length == cnt * 2, "Data length does not match word count");
+      check(reader().setPower(power), "setPower returned false");
+      byte[] epc = target(enableFilter, filterBank, filterPtr, filterLen, filterData);
+      boolean ok = reader().writeTagData(epc, bytes(pwd), bank, ptr * 2, cnt * 2, value);
+      if (playSound) playSound(ok ? 1 : 3);
+      check(ok, "writeTagData returned false");
+      return data;
+    });
   }
 
   @ReactMethod
-  public void lock(
-          int power,
-          String pwd,
-          String code,
-          boolean enableFilter,
-          int filterBank,
-          int filterPtr,
-          int filterLen,
-          String filterData,
-          boolean playSound,
-          Promise promise
-  ) {
-    try {
-      prepareOperation();
-      this.playSoundFlag = playSound;
-      if (!uhfReader.setPower(power)) {
-        promise.reject(new Throwable("setPower returned false"));
-        return;
-      }
-
-      boolean result;
-
-      if (enableFilter) {
-        result = uhfReader.lockMem(pwd,
-                filterBank,
-                filterPtr,
-                filterLen,
-                filterData,
-                code
-        );
-      } else {
-        result = uhfReader.lockMem(pwd, code);
-      }
-
-      if (result) {
-        promise.resolve(true);
-
-        if (this.playSoundFlag) {
-          playSound(1);
-        }
-      } else {
-        promise.reject(new Throwable("lockMem returned false"));
-
-        if (this.playSoundFlag) {
-          playSound(3);
-        }
-      }
-    } catch (Exception e) {
-      promise.reject(e);
-    }
+  public void lock(int power, String pwd, String code, boolean enableFilter, int filterBank,
+      int filterPtr, int filterLen, String filterData, boolean playSound, Promise promise) {
+    // A wrong lock code can permanently lock a tag, and SEUIC's format is not yet confirmed.
+    promise.reject("SEUIC_UHF", "Tag locking is disabled in this test build");
   }
 
   private boolean playSoundFlag;

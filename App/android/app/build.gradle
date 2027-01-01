@@ -196,6 +196,8 @@ dependencies {
     }
 
     implementation (files("libs/DeviceAPI.aar"))
+    // SEUIC stub jar: the real classes are on the device, so do not package it
+    compileOnly (files("libs/uhf-1.0.0.jar"))
 }
 
 apply from: file("../../node_modules/@react-native-community/cli-platform-android/native_modules.gradle"); applyNativeModulesAppBuildGradle(project)
