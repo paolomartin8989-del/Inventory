@@ -72,7 +72,7 @@ public class MainActivity extends Activity {
     private TextView status, metrics, setupTag, setupEpcList, signalArrow, signalLevel;
     private EditText groupInput, skuInput, searchTarget;
     private Spinner groupSpinner, skuSpinner, searchTypeSpinner, searchSkuSpinner, wipeTagSpinner;
-    private Button scanButton, setupTab, inventoryTab, searchTab, setupWriteButton, setupClearButton, setupRescanButton, setupImportButton, setupWipeButton;
+    private Button scanButton, setupTab, inventoryTab, searchTab, setupWriteButton, setupClearButton, setupRescanButton, setupImportButton, setupWipeButton, setupDeleteSkuButton, setupDeleteGroupButton;
     private static final int IMPORT_CSV_REQUEST = 73;
     private SensorManager sensorManager;
     private Sensor rotationSensor;
@@ -207,37 +207,37 @@ public class MainActivity extends Activity {
         gap(setupPanel, 10); label(setupPanel, "SKU");
         skuSpinner = spinner(skuOptionsForGroup(selectedGroup())); setupPanel.addView(skuSpinner, lp(-1, dp(46)));
         skuInput = input("Pangalan ng bagong SKU"); LinearLayout.LayoutParams skuInputLp = lp(-1, dp(46)); skuInputLp.topMargin = dp(7); setupPanel.addView(skuInput, skuInputLp);
-        skuInput.setVisibility(isNewSkuSelected() ? View.VISIBLE : View.GONE);
+        skuInput.setVisibility(isNewSkuSelected() ? View.VISIBLE : View.GONE); refreshDeleteButtons();
         groupSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
                 groupInput.setVisibility(isNewGroupSelected() ? View.VISIBLE : View.GONE);
                 if (skuInput != null) skuInput.setText("");
-                refreshSkuOptions(null);
+                refreshSkuOptions(null); refreshDeleteButtons();
             }
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent) { }
         });
         skuSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
-                skuInput.setVisibility(isNewSkuSelected() ? View.VISIBLE : View.GONE);
+                skuInput.setVisibility(isNewSkuSelected() ? View.VISIBLE : View.GONE); refreshDeleteButtons();
             }
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent) { }
         });
-        Button pick = button("⌁  I-scan ang mga sticker", false); scanButton = pick; LinearLayout.LayoutParams pickLp = lp(-1, dp(46)); pickLp.topMargin = dp(14); setupPanel.addView(pick, pickLp);
+        LinearLayout deleteActions = new LinearLayout(this); deleteActions.setOrientation(LinearLayout.HORIZONTAL);        LinearLayout.LayoutParams deleteActionsLp = lp(-1, dp(42)); deleteActionsLp.topMargin = dp(8); setupPanel.addView(deleteActions, deleteActionsLp);        setupDeleteSkuButton = button("Delete SKU", false); LinearLayout.LayoutParams deleteSkuLp = new LinearLayout.LayoutParams(0, -1, 1); deleteSkuLp.rightMargin = dp(4); deleteActions.addView(setupDeleteSkuButton, deleteSkuLp);        setupDeleteGroupButton = button("Delete Group", false); LinearLayout.LayoutParams deleteGroupLp = new LinearLayout.LayoutParams(0, -1, 1); deleteGroupLp.leftMargin = dp(4); deleteActions.addView(setupDeleteGroupButton, deleteGroupLp);        setupDeleteSkuButton.setOnClickListener(v -> confirmDeleteSelectedSku());        setupDeleteGroupButton.setOnClickListener(v -> confirmDeleteSelectedGroup()); refreshDeleteButtons();        Button pick = button("⌁  I-scan ang mga sticker", false); scanButton = pick; LinearLayout.LayoutParams pickLp = lp(-1, dp(46)); pickLp.topMargin = dp(14); setupPanel.addView(pick, pickLp);
         setupTag = text(setupSummary(), 12, MUTED, true); LinearLayout.LayoutParams tagLp = lp(-1, -2); tagLp.topMargin = dp(11); setupPanel.addView(setupTag, tagLp);
         setupEpcList = text(setupEpcSummary(), 11, DARK, false); LinearLayout.LayoutParams epcLp = lp(-1, -2); epcLp.topMargin = dp(7); setupPanel.addView(setupEpcList, epcLp);
-        label(setupPanel, "PUMILI NG ISANG EPC PARA I-WIPE");
+        label(setupPanel, "PUMILI NG ISANG EPC PARA ALISIN ANG SKU LINK");
         wipeTagSpinner = spinner(wipeTagOptions()); LinearLayout.LayoutParams wipeSpinnerLp = lp(-1, dp(46)); wipeSpinnerLp.topMargin = dp(5); setupPanel.addView(wipeTagSpinner, wipeSpinnerLp);
         LinearLayout tagActions = new LinearLayout(this); tagActions.setOrientation(LinearLayout.HORIZONTAL); LinearLayout.LayoutParams actionsLp = lp(-1, dp(42)); actionsLp.topMargin = dp(10); setupPanel.addView(tagActions, actionsLp);
         setupClearButton = button("CLEAR", false); tagActions.addView(setupClearButton, new LinearLayout.LayoutParams(0, -1, 1));
         setupRescanButton = button("↻  I-scan ulit", false); LinearLayout.LayoutParams rescanLp = new LinearLayout.LayoutParams(0, -1, 1); rescanLp.leftMargin = dp(8); tagActions.addView(setupRescanButton, rescanLp);
-        setupWipeButton = button("⌫  Wipe EPC data", false); LinearLayout.LayoutParams wipeLp = lp(-1, dp(44)); wipeLp.topMargin = dp(8); setupPanel.addView(setupWipeButton, wipeLp);
+        setupWipeButton = button("⌫  Alisin ang SKU link", false); LinearLayout.LayoutParams wipeLp = lp(-1, dp(44)); wipeLp.topMargin = dp(8); setupPanel.addView(setupWipeButton, wipeLp);
         setupWriteButton = button("✎  Isulat at i-link ang mga tag", true); LinearLayout.LayoutParams writeLp = lp(-1, dp(48)); writeLp.topMargin = dp(14); setupPanel.addView(setupWriteButton, writeLp);
         setupWriteButton.setEnabled(!pendingTags.isEmpty());
         setupClearButton.setEnabled(!observedSetupTags.isEmpty() || !pendingTags.isEmpty());
         setupWipeButton.setEnabled(!observedSetupTags.isEmpty());
         pick.setOnClickListener(v -> { if (scanning) stopScan(); else startScan(); }); setupWriteButton.setOnClickListener(v -> writeAndSave());
         setupClearButton.setOnClickListener(v -> clearSetupTags()); setupRescanButton.setOnClickListener(v -> rescanSetupTags()); setupWipeButton.setOnClickListener(v -> confirmWipeSelectedTag());
-        TextView note = text("CSV columns: Group,SKU. I-save bilang CSV UTF-8 mula sa Google Sheets o Excel. Wipe EPC ay isang tag lang kada beses; ilapit lang ang tag na pinili bago kumpirmahin.", 11, MUTED, false);
+        TextView note = text("CSV columns: Group,SKU. I-save bilang CSV UTF-8 mula sa Google Sheets o Excel. Ang pag-alis ng SKU link o pag-delete ng SKU/Group ay hindi nagbabago sa EPC Tag number.", 11, MUTED, false);
         LinearLayout.LayoutParams noteLp = lp(-1, -2); noteLp.topMargin = dp(14); page.addView(note, noteLp);
     }
 
@@ -274,7 +274,7 @@ public class MainActivity extends Activity {
     }
 
     private void startScan() {
-        if (uhf == null) { toast("Hindi konektado ang UHF reader."); return; }
+        
         if (scanning) return;
         if (searchMode && !validateSearchTarget()) return;
         scanned.clear();
@@ -436,7 +436,7 @@ public class MainActivity extends Activity {
         String sku = selectedSku();
         if (pendingTags.isEmpty()) { toast("I-scan muna ang isa o higit pang sticker."); return; }
         if (group.isEmpty() || sku.isEmpty()) { toast("Ilagay muna ang group at SKU."); return; }
-        if (uhf == null) { toast("Hindi konektado ang UHF reader."); return; }
+        
         int saved = 0;
         LinkedHashSet<String> failed = new LinkedHashSet<>();
         for (String oldEpc : new ArrayList<>(pendingTags)) {
@@ -505,31 +505,31 @@ public class MainActivity extends Activity {
     private void confirmWipeSelectedTag() {
         if (scanning) stopScan();
         if (wipeTagSpinner == null || wipeTagSpinner.getSelectedItemPosition() <= 0) {
-            toast("Pumili muna ng isang EPC tag na i-wi-wipe."); return;
+            toast("Pumili muna ng isang EPC tag."); return;
         }
         String epc = String.valueOf(wipeTagSpinner.getSelectedItem());
         new AlertDialog.Builder(this)
-                .setTitle("I-wipe ang EPC data?")
-                .setMessage("Isang tag lang ang mabubura. Ilapit lang sa reader ang " + epc + " at ilayo ang ibang RFID sticker.")
+                .setTitle("Alisin ang SKU link?")
+                .setMessage("Mawawala lang ang SKU link ng " + epc + ". Mananatili ang EPC Tag number na ito sa RFID sticker.")
                 .setNegativeButton("Kanselahin", null)
-                .setPositiveButton("Wipe tag", (dialog, which) -> wipeTag(epc))
+                .setPositiveButton("Alisin ang link", (dialog, which) -> unlinkSkuFromTag(epc))
                 .show();
     }
 
-    private void wipeTag(String epc) {
-        if (uhf == null) { toast("Hindi konektado ang UHF reader."); return; }
+    private void unlinkSkuFromTag(String epc) {
+        
         try {
-            if (!uhf.wipeEpc(epc)) { toast("Hindi na-wipe ang tag. Ilapit ito at subukan ulit."); return; }
+            
             mappings.remove(epc);
             pendingTags.remove(epc);
-            observedSetupTags.remove(epc);
+            
             saveMappings();
             refreshSetupTagUi();
-            toast("Na-wipe ang EPC at naalis ang lumang SKU link.");
-        } catch (Exception e) { toast("Hindi na-wipe ang tag: " + safeMessage(e)); }
+            toast("Naalis ang SKU link. Hindi binago ang EPC Tag number.");
+        } catch (Exception e) { toast("Hindi naalis ang SKU link: " + safeMessage(e)); }
     }
 
-    private void openCatalogCsvPicker() {
+    private void confirmDeleteSelectedSku() { if (isNewGroupSelected() || isNewSkuSelected()) { toast("Pumili muna ng existing group at SKU."); return; } String group = selectedGroup(); String sku = selectedSku(); int linkedTags = 0; for (TagMap mapping : mappings.values()) if (normaliseGroup(mapping.group).equals(normaliseGroup(group)) && normaliseSku(mapping.sku).equals(normaliseSku(sku))) linkedTags++; String linkedText = linkedTags == 1 ? "1 sticker" : linkedTags + " sticker"; new AlertDialog.Builder(this).setTitle("Delete SKU?").setMessage("Tatanggalin ang " + sku + " sa " + group + " at aalisin ang SKU link ng " + linkedText + ". Mananatili ang EPC number ng mga sticker.").setNegativeButton("Cancel", null).setPositiveButton("Delete SKU", (dialog, which) -> deleteSku(group, sku)).show(); } private void deleteSku(String group, String sku) { String groupKey = normaliseGroup(group), skuKey = normaliseSku(sku); catalog.removeIf(entry -> normaliseGroup(entry.group).equals(groupKey) && normaliseSku(entry.sku).equals(skuKey)); int removedTags = removeMappingsFor(groupKey, skuKey); if (skuInput != null) skuInput.setText(""); refreshGroupOptions(group); refreshSkuOptions(null); refreshDeleteButtons(); refreshSetupTagUi(); toast("Na-delete ang SKU " + sku + ". Hindi binago ang EPC number ng " + removedTags + " tag."); } private void confirmDeleteSelectedGroup() { if (isNewGroupSelected()) { toast("Pumili muna ng existing group."); return; } String group = selectedGroup(); int skuCount = 0; for (SkuEntry entry : catalog) if (normaliseGroup(entry.group).equals(normaliseGroup(group))) skuCount++; int linkedTags = 0; for (TagMap mapping : mappings.values()) if (normaliseGroup(mapping.group).equals(normaliseGroup(group))) linkedTags++; new AlertDialog.Builder(this).setTitle("Delete Group?").setMessage("Tatanggalin ang " + group + ", kasama ang " + skuCount + " SKU at ang SKU link ng " + linkedTags + " sticker. Mananatili ang EPC numbers sa mga sticker.").setNegativeButton("Cancel", null).setPositiveButton("Delete Group", (dialog, which) -> deleteGroup(group)).show(); } private void deleteGroup(String group) { String groupKey = normaliseGroup(group); catalog.removeIf(entry -> normaliseGroup(entry.group).equals(groupKey)); int removedTags = removeMappingsFor(groupKey, null); if (groupInput != null) groupInput.setText(""); if (skuInput != null) skuInput.setText(""); refreshGroupOptions(""); refreshSkuOptions(null); refreshDeleteButtons(); refreshSetupTagUi(); toast("Na-delete ang Group. Hindi binago ang EPC number ng " + removedTags + " tag."); } private int removeMappingsFor(String groupKey, String skuKey) { int removed = 0; Iterator<Map.Entry<String, TagMap>> iterator = mappings.entrySet().iterator(); while (iterator.hasNext()) { TagMap mapping = iterator.next().getValue(); if (normaliseGroup(mapping.group).equals(groupKey) && (skuKey == null || normaliseSku(mapping.sku).equals(skuKey))) { iterator.remove(); removed++; } } saveMappings(); return removed; } private void refreshDeleteButtons() { boolean hasExistingGroup = groupSpinner != null && !isNewGroupSelected() && !selectedGroup().isEmpty(); if (setupDeleteGroupButton != null) setupDeleteGroupButton.setEnabled(hasExistingGroup); boolean hasExistingSku = hasExistingGroup && skuSpinner != null && !isNewSkuSelected() && !selectedSku().isEmpty(); if (setupDeleteSkuButton != null) setupDeleteSkuButton.setEnabled(hasExistingSku); } private void openCatalogCsvPicker() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("text/*");
@@ -569,7 +569,7 @@ public class MainActivity extends Activity {
             if (added > 0 && isNewGroupSelected() && (groupInput == null || groupInput.getText().toString().trim().isEmpty()) && !catalog.isEmpty())
                 selected = catalog.get(catalog.size() - added).group;
             refreshGroupOptions(selected);
-            refreshSkuOptions(null);
+            refreshSkuOptions(null); refreshDeleteButtons();
             toast(added + " bagong Group/SKU ang na-import.");
         } catch (Exception e) { toast("Hindi mabasa ang CSV: " + safeMessage(e)); }
     }
@@ -954,7 +954,7 @@ public class MainActivity extends Activity {
                     .invoke(service, oldBytes, password, 1, 4, newBytes.length, newBytes);
             return result instanceof Boolean && (Boolean)result;
         }
-        boolean wipeEpc(String oldId) throws Exception { return writeEpc(oldId, "000000000000000000000000"); }
+        
         private static String normalise(String value) { return value == null ? "" : value.replaceAll("[^0-9A-Fa-f]", "").toUpperCase(Locale.US); }
         private static byte[] fromHex(String s) { String v=normalise(s); if (v.length()%2!=0) throw new IllegalArgumentException("Hindi valid na EPC."); byte[] b=new byte[v.length()/2]; for(int i=0;i<b.length;i++) b[i]=(byte)Integer.parseInt(v.substring(i*2,i*2+2),16); return b; }
         private static String toHex(byte[] b) { StringBuilder s=new StringBuilder(); for(byte x:b) s.append(String.format(Locale.US,"%02X",x & 255)); return s.toString(); }
