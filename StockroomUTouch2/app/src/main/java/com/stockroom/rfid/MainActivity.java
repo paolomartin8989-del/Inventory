@@ -16,6 +16,12 @@ import android.os.Looper;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.text.Editable;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.TextWatcher;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
@@ -59,6 +65,7 @@ public class MainActivity extends Activity {
     private final LinkedHashSet<String> observedSetupTags = new LinkedHashSet<>();
     private final Map<String, TagMap> mappings = new HashMap<>();
     private final List<SkuEntry> catalog = new ArrayList<>();
+    private final List<SearchTarget> recentSearches = new ArrayList<>();
     private final Map<String, Integer> currentRssiByEpc = new HashMap<>();
     private UhfBridge uhf;
     private ScanKeyService scanKeys;
@@ -68,7 +75,7 @@ public class MainActivity extends Activity {
     private boolean searchMode = false;
     private boolean triggerHeld = false;
     private final LinkedHashSet<String> pendingTags = new LinkedHashSet<>();
-    private LinearLayout root, page, results, setupPanel;
+    private LinearLayout root, page, results, setupPanel, searchChoices;
     private TextView status, metrics, setupTag, setupEpcList, signalArrow, signalLevel;
     private EditText groupInput, skuInput, searchTarget;
     private Spinner groupSpinner, skuSpinner, searchTypeSpinner, searchSkuSpinner, wipeTagSpinner;
@@ -100,6 +107,7 @@ public class MainActivity extends Activity {
         getWindow().setNavigationBarColor(Color.rgb(245, 248, 245));
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         loadMappings();
+        loadRecentSearches();
         buildUi();
         initReader();
         registerTrigger();
@@ -188,23 +196,28 @@ public class MainActivity extends Activity {
     private void showSearch() {
         if (scanning) stopScan();
         setupMode = false; searchMode = true; styleTab(inventoryTab, false); styleTab(searchTab, true); styleTab(setupTab, false); page.removeAllViews();
-        cardHeading(page, "Hanapin ang item", "Pumili ng SKU o EPC, saka i-scan. Susundan ng tunog at arrow ang pinakamalakas na signal na nakuha.");
+        cardHeading(page, "Hanapin ang item", "I-search ang SKU o EPC. Piliin ang resulta, saka i-scan para sundan ang signal.");
         LinearLayout searchPanel = new LinearLayout(this); searchPanel.setOrientation(LinearLayout.VERTICAL); searchPanel.setPadding(dp(15), dp(15), dp(15), dp(15)); decorate(searchPanel, Color.WHITE, LINE, 14);
         LinearLayout.LayoutParams panelLp = lp(-1, -2); panelLp.topMargin = dp(11); page.addView(searchPanel, panelLp);
         label(searchPanel, "HANAPIN GAMIT ANG");
         searchTypeSpinner = spinner(new String[] {"SKU", "EPC Tag number"}); searchPanel.addView(searchTypeSpinner, lp(-1, dp(46)));
-        gap(searchPanel, 10); label(searchPanel, "SKU O EPC TAG NUMBER");
-        searchSkuSpinner = spinner(searchSkuOptions()); searchPanel.addView(searchSkuSpinner, lp(-1, dp(46)));
-        searchTarget = input("Ilagay o i-paste ang EPC number"); searchPanel.addView(searchTarget, lp(-1, dp(46)));
-        searchTarget.setVisibility(View.GONE);
+        gap(searchPanel, 10); label(searchPanel, "SEARCH");
+        searchTarget = input("Maghanap ng SKU"); searchPanel.addView(searchTarget, lp(-1, dp(48)));
+        searchChoices = new LinearLayout(this); searchChoices.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams choicesLp = lp(-1, -2); choicesLp.topMargin = dp(8); page.addView(searchChoices, choicesLp);
         searchTypeSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
-                searchSkuSpinner.setVisibility(position == 0 ? View.VISIBLE : View.GONE);
-                searchTarget.setVisibility(position == 0 ? View.GONE : View.VISIBLE);
-                searchTarget.setText(""); resetFindFeedback();
+                searchTarget.setHint(position == 0 ? "Maghanap ng SKU" : "Ilagay o i-paste ang EPC number");
+                searchTarget.setText(""); resetFindFeedback(); renderSearchChoices();
             }
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent) { }
         });
+        searchTarget.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { renderSearchChoices(); }
+            @Override public void afterTextChanged(Editable s) { }
+        });
+        renderSearchChoices();
         metrics = text("Handa nang maghanap", 12, MUTED, false);
         addCard(page, metrics);
         LinearLayout signalCard = new LinearLayout(this); signalCard.setGravity(Gravity.CENTER_VERTICAL); signalCard.setOrientation(LinearLayout.HORIZONTAL); signalCard.setPadding(dp(14), dp(10), dp(14), dp(10)); decorate(signalCard, Color.WHITE, LINE, 12);
@@ -217,7 +230,7 @@ public class MainActivity extends Activity {
         results = new LinearLayout(this); results.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams resultLp = lp(-1, -2); resultLp.topMargin = dp(12); page.addView(results, resultLp);
         renderResults();
-        TextView hint = text("Dahan-dahang itutok at iikot ang UTouch 2. Bibilis at lalakas ang tunog kapag mas malakas ang signal. Ipinapakita ng arrow ang direksyong nakakuha ng pinakamalakas na signal sa scan.", 11, MUTED, false);
+        TextView hint = text("Itutok at dahan-dahang iikot ang UTouch 2. Bibilis at tataas ang tono kapag lumalakas ang signal. Ginagabayan ng arrow ang direksyong may pinakamalakas na nabasang signal.", 11, MUTED, false);
         LinearLayout.LayoutParams hintLp = lp(-1, -2); hintLp.topMargin = dp(12); page.addView(hint, hintLp);
     }
 
@@ -315,6 +328,7 @@ public class MainActivity extends Activity {
         if (uhf == null) { toast("Hindi konektado ang UHF reader."); return; }
         if (scanning) return;
         if (searchMode && !validateSearchTarget()) return;
+        if (searchMode) rememberSearchTarget(new SearchTarget(searchTypeSpinner.getSelectedItemPosition(), currentSearchTarget()));
         scanned.clear();
         currentRssiByEpc.clear(); currentTargetRssi = Integer.MIN_VALUE; lastBeepAt = 0;
         if (searchMode) { bestTargetRssi = Integer.MIN_VALUE; bestHeading = Float.NaN; startCompass(); }
@@ -476,6 +490,139 @@ public class MainActivity extends Activity {
             TextView pending = text(unlinked + " nadetect na sticker ang hindi pa naka-link sa SKU.", 11, Color.rgb(161, 102, 32), false);
             LinearLayout.LayoutParams pendingLp = lp(-1, -2); pendingLp.topMargin = dp(3); results.addView(pending, pendingLp);
         }
+    }
+
+    private void renderSearchChoices() {
+        if (searchChoices == null || searchTarget == null || searchTypeSpinner == null) return;
+        searchChoices.removeAllViews();
+        int type = searchTypeSpinner.getSelectedItemPosition();
+        String query = searchTarget.getText().toString().trim();
+        List<SearchTarget> candidates = new ArrayList<>();
+        if (query.isEmpty()) {
+            for (SearchTarget recent : recentSearches) if (recent.type == type) candidates.add(recent);
+            boolean hasRecent = !candidates.isEmpty();
+            if (candidates.isEmpty() && type == 0) candidates.addAll(availableSearchTargets(type));
+            if (!candidates.isEmpty()) {
+                TextView heading = text(hasRecent ? "RECENT SEARCHES" : "AVAILABLE SKU", 10, MUTED, true);
+                LinearLayout.LayoutParams headingLp = lp(-1, -2); headingLp.bottomMargin = dp(5); searchChoices.addView(heading, headingLp);
+            }
+        } else {
+            String normalizedQuery = type == 0 ? normaliseSku(query) : normaliseEpc(query);
+            if (!normalizedQuery.isEmpty()) {
+                for (SearchTarget target : availableSearchTargets(type)) {
+                    String searchable = type == 0 ? normaliseSku(target.value) : normaliseEpc(target.value);
+                    if (searchable.contains(normalizedQuery)) candidates.add(target);
+                    if (candidates.size() >= 20) break;
+                }
+            }
+            TextView heading = text("RESULTS  •  " + candidates.size(), 10, MUTED, true);
+            LinearLayout.LayoutParams headingLp = lp(-1, -2); headingLp.bottomMargin = dp(5); searchChoices.addView(heading, headingLp);
+            if (candidates.isEmpty()) {
+                TextView empty = text(type == 0 ? "Walang SKU na tumutugma." : "Walang EPC na tumutugma.", 12, MUTED, false);
+                addCard(searchChoices, empty); return;
+            }
+        }
+        if (candidates.isEmpty()) {
+            TextView empty = text(type == 0 ? "Wala pang naka-link na SKU." : "Ilagay ang EPC number para hanapin ang tag.", 12, MUTED, false);
+            addCard(searchChoices, empty); return;
+        }
+        int max = query.isEmpty() ? 7 : 20;
+        for (int i = 0; i < candidates.size() && i < max; i++) addSearchChoice(candidates.get(i), query);
+    }
+
+    private List<SearchTarget> availableSearchTargets(int type) {
+        List<SearchTarget> targets = new ArrayList<>();
+        if (type == 1) {
+            List<String> epcs = new ArrayList<>(mappings.keySet());
+            Collections.sort(epcs, String.CASE_INSENSITIVE_ORDER);
+            for (String epc : epcs) targets.add(new SearchTarget(1, epc));
+            return targets;
+        }
+        Map<String, SearchTarget> unique = new HashMap<>();
+        for (TagMap mapping : mappings.values()) {
+            String sku = mapping.sku == null ? "" : mapping.sku.trim();
+            String key = normaliseSku(sku);
+            if (!key.isEmpty() && !unique.containsKey(key)) unique.put(key, new SearchTarget(0, sku));
+        }
+        targets.addAll(unique.values());
+        Collections.sort(targets, (a, b) -> String.CASE_INSENSITIVE_ORDER.compare(a.value, b.value));
+        return targets;
+    }
+
+    private void addSearchChoice(SearchTarget target, String query) {
+        LinearLayout row = new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL); row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(dp(13), dp(9), dp(12), dp(9)); decorate(row, Color.WHITE, LINE, 11);
+        LinearLayout.LayoutParams rowLp = lp(-1, -2); rowLp.bottomMargin = dp(6); searchChoices.addView(row, rowLp);
+        LinearLayout details = new LinearLayout(this); details.setOrientation(LinearLayout.VERTICAL);
+        row.addView(details, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView name = text("", 14, DARK, true); name.setText(highlightSearchMatch(target.value, query)); details.addView(name);
+        TextView subtitle = text(searchTargetSubtitle(target), 11, MUTED, false);
+        LinearLayout.LayoutParams subLp = lp(-1, -2); subLp.topMargin = dp(3); details.addView(subtitle, subLp);
+        TextView arrow = text("›", 25, MUTED, false); arrow.setGravity(Gravity.CENTER); row.addView(arrow, lp(28, dp(34)));
+        row.setOnClickListener(v -> {
+            searchTarget.setText(target.value);
+            searchTarget.setSelection(searchTarget.length());
+            rememberSearchTarget(target);
+        });
+    }
+
+    private String searchTargetSubtitle(SearchTarget target) {
+        if (target.type == 1) {
+            TagMap mapping = mappings.get(target.value);
+            if (mapping == null) return "EPC Tag number";
+            return "EPC Tag  •  " + mapping.sku + "  •  " + mapping.group;
+        }
+        Set<String> groups = new LinkedHashSet<>();
+        int tagCount = 0;
+        for (TagMap mapping : mappings.values()) if (normaliseSku(mapping.sku).equals(normaliseSku(target.value))) {
+            groups.add(mapping.group); tagCount++;
+        }
+        String groupText = groups.isEmpty() ? "SKU" : android.text.TextUtils.join(", ", groups);
+        return groupText + "  •  " + tagCount + " sticker";
+    }
+
+    private CharSequence highlightSearchMatch(String value, String query) {
+        SpannableString styled = new SpannableString(value);
+        if (query == null || query.trim().isEmpty()) return styled;
+        String haystack = value.toUpperCase(Locale.US);
+        String needle = query.trim().toUpperCase(Locale.US);
+        if (searchTypeSpinner != null && searchTypeSpinner.getSelectedItemPosition() == 1) {
+            haystack = normaliseEpc(value); needle = normaliseEpc(query);
+        }
+        int start = haystack.indexOf(needle);
+        if (start >= 0 && needle.length() > 0 && start + needle.length() <= styled.length()) {
+            styled.setSpan(new ForegroundColorSpan(GREEN), start, start + needle.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            styled.setSpan(new StyleSpan(Typeface.BOLD), start, start + needle.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        return styled;
+    }
+
+    private void rememberSearchTarget(SearchTarget target) {
+        if (target == null || target.value == null || target.value.trim().isEmpty()) return;
+        for (int i = recentSearches.size() - 1; i >= 0; i--) {
+            SearchTarget old = recentSearches.get(i);
+            if (old.type == target.type && old.value.equalsIgnoreCase(target.value)) recentSearches.remove(i);
+        }
+        recentSearches.add(0, new SearchTarget(target.type, target.value.trim()));
+        while (recentSearches.size() > 7) recentSearches.remove(recentSearches.size() - 1);
+        JSONArray saved = new JSONArray();
+        for (SearchTarget recent : recentSearches) {
+            JSONObject value = new JSONObject();
+            try { value.put("type", recent.type); value.put("value", recent.value); saved.put(value); } catch (Exception ignored) { }
+        }
+        getSharedPreferences("stockroom", MODE_PRIVATE).edit().putString("recent_searches", saved.toString()).apply();
+    }
+
+    private void loadRecentSearches() {
+        try {
+            JSONArray saved = new JSONArray(getSharedPreferences("stockroom", MODE_PRIVATE).getString("recent_searches", "[]"));
+            for (int i = 0; i < saved.length() && recentSearches.size() < 7; i++) {
+                JSONObject value = saved.getJSONObject(i);
+                int type = value.optInt("type", 0);
+                String target = value.optString("value", "").trim();
+                if ((type == 0 || type == 1) && !target.isEmpty()) recentSearches.add(new SearchTarget(type, target));
+            }
+        } catch (Exception ignored) { }
     }
 
     private void writeAndSave() {
@@ -826,15 +973,17 @@ public class MainActivity extends Activity {
     private void playSearchFeedback() {
         if (scanned.isEmpty()) return;
         int strength = currentTargetRssi == Integer.MIN_VALUE ? 30 : signalPercent(currentTargetRssi);
-        long interval = 650L - (long) (strength * 4.5f);
+        long interval = 700L - (long) (strength * 5L);
         if (System.currentTimeMillis() - lastBeepAt >= interval) {
             if (findTone == null) {
                 try {
-                    findTone = new ToneGenerator(AudioManager.STREAM_MUSIC, 100);
+                    findTone = new ToneGenerator(AudioManager.STREAM_ALARM, 100);
                     findToneVolume = 100;
                 } catch (Exception ignored) { return; }
             }
-            findTone.startTone(ToneGenerator.TONE_PROP_BEEP, 160);
+            int tone = strength >= 55 ? ToneGenerator.TONE_PROP_BEEP2 : ToneGenerator.TONE_PROP_BEEP;
+            int duration = 135 + Math.round(strength * 0.65f);
+            findTone.startTone(tone, duration);
             lastBeepAt = System.currentTimeMillis();
         }
     }
@@ -938,8 +1087,6 @@ public class MainActivity extends Activity {
     }
 
     private String currentSearchTarget() {
-        if (searchTypeSpinner != null && searchTypeSpinner.getSelectedItemPosition() == 0)
-            return searchSkuSpinner == null || searchSkuSpinner.getSelectedItem() == null ? "" : String.valueOf(searchSkuSpinner.getSelectedItem());
         return searchTarget == null ? "" : searchTarget.getText().toString().trim();
     }
 
@@ -1078,6 +1225,7 @@ public class MainActivity extends Activity {
         @Override public String toString() { return group.isEmpty() ? sku : sku + "  •  " + group; }
     }
     private static class DetectedTag { final String epc; final Integer rssi; DetectedTag(String id, Integer signal) { epc=id; rssi=signal; } }
+    private static class SearchTarget { final int type; final String value; SearchTarget(int t, String v) { type=t; value=v; } }
 
     private static class UhfBridge {
         private final Object service;
