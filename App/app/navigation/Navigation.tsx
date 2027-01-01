@@ -260,7 +260,7 @@ const DEFAULT_ROOT_STACK_SCREEN_OPTIONS = {
 const Tab = createTabNavigator();
 const DEFAULT_TAB_SCREEN_OPTIONS = {
   headerShown: false,
-  tabBarHideOnKeyboard: true,
+  tabBarHideOnKeyboard: Platform.OS !== 'android',
 };
 
 /**
