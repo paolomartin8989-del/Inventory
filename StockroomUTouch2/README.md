@@ -5,9 +5,10 @@ Simpleng Android app para sa inventory gamit ang AUTOID UTouch 2 UHF reader.
 ## Mga function
 
 - Binabasa ang EPC tags sa UTouch 2 habang ini-scan sa screen o gamit ang trigger.
-- Binibilang ang bawat naka-link na tag bilang isang piraso at pinagsasama ayon sa SKU.
-- Ipinapakita kung ilang piraso ng bawat SKU ang nabasa sa bawat lokasyon.
-- Nagse-set up ng sticker sa pamamagitan ng pag-scan nito, paglalagay ng SKU at lokasyon, at pagsusulat ng bagong EPC sa tag.
+- Ipinapakita ang bilang ng bawat SKU sa loob ng bawat group. Isang natatanging RFID sticker ang katumbas ng isang piraso.
+- May hiwalay na **Hanapin** scan na nagpapakita kung aling SKU ang nadetect ngayon malapit sa reader.
+- Sa tag setup, ilagay ang group at SKU, i-scan ang isa o maraming sticker, at isulat ang bagong EPC sa bawat tag nang sunod-sunod.
+- Pinagsasama ang SKU na magkapareho kahit magkaiba ang malaking/maliit na letra.
 - Itinatago ang tag mappings sa lokal na storage ng device.
 
 ## Pagbuo
@@ -16,8 +17,15 @@ Simpleng Android app para sa inventory gamit ang AUTOID UTouch 2 UHF reader.
 2. Gumamit ng JDK 17 at Android SDK 35, pagkatapos hintaying matapos ang Gradle sync.
 3. I-build ang `app` bilang debug APK at i-install ito sa UTouch 2.
 4. Sa UTouch 2, tiyaking gumagana ang RFID/UHF system service sa vendor RFID app.
-5. Sa app, pumunta sa **I-set up ang tag**, i-scan ang isang sticker, ilagay ang SKU at lokasyon, at pindutin ang **Isulat ang EPC at i-save**.
-6. Pumunta sa **Inventory** at i-scan ang mga tag para makita ang bilang at lokasyon.
+5. Sa app, pumunta sa **Setup**, ilagay ang group at SKU, at i-scan ang mga sticker para sa item. Pindutin ang **Isulat at i-link ang mga tag**.
+6. Pumunta sa **Stock** at i-scan ang mga item. Lalabas ang bilang ng bawat SKU, nakaayos sa group.
+7. Gamitin ang **Hanapin** para makita kung nadedetect ngayon ang sticker malapit sa UTouch 2.
+
+## Pag-download ng APK mula sa GitHub
+
+Kapag nasa repository na ang workflow na `.github/workflows/build-utouch2.yml`, automatic itong magbu-build kapag may pagbabago sa `StockroomUTouch2` sa branch na `feat/utouch2-stockroom`. Puwede rin itong patakbuhin mano-mano sa **Actions** tab sa GitHub: piliin ang **Build UTouch 2 stockroom APK**, pindutin ang **Run workflow**, at piliin ang branch.
+
+Pagkatapos ng matagumpay na build, buksan ang run at i-download ang artifact na `utouch2-stockroom-debug-apk`. Nasa loob nito ang `app-debug.apk`.
 
 ## Tungkol sa SDK
 
@@ -27,4 +35,6 @@ Ginagamit ng app ang UTouch 2 system UHF service na `com.seuic.uhf` para sa inve
 
 ## Paalala
 
-Wala sa project ang APK na naka-test sa physical UTouch 2. Kailangang i-build at subukan sa mismong device bago gamitin sa aktuwal na stock. Ang quantity ay bilang ng natatanging tags na nabasa; kung may isang RFID sticker para sa bawat piraso, lalabas ang tamang bilang ng piraso.
+Ang scan result ay bilang ng natatanging sticker na nadetect sa kasalukuyang scan. Kung may isang RFID sticker sa bawat piraso, makikita ang dami ng nadetect na piraso ayon sa group at SKU. Ipinapakita ng **Hanapin** kung nadetect ang item malapit sa reader; walang pangalan ng shelf dahil hindi ito nakukuha ng reader mula sa tag lang.
+
+Wala sa project ang APK na naka-test sa physical UTouch 2. Kailangang subukan sa mismong device bago gamitin sa aktuwal na stock.
