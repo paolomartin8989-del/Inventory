@@ -1,3 +1,4 @@
+
 package com.stockroom.rfid;
 
 import android.app.Activity;
@@ -70,7 +71,7 @@ public class MainActivity extends Activity {
     private float currentHeading = Float.NaN, bestHeading = Float.NaN;
     private int bestTargetRssi = Integer.MIN_VALUE, currentTargetRssi = Integer.MIN_VALUE;
     private long lastBeepAt = 0;
-    private ToneGenerator findTone;
+    private ToneGenerator findTone;    private int findToneVolume = -1;
 
     private final Runnable poller = new Runnable() {
         @Override public void run() {
@@ -545,12 +546,12 @@ public class MainActivity extends Activity {
     }
 
     private void playSearchFeedback() {
-        if (findTone == null || scanned.isEmpty()) return;
+        if (scanned.isEmpty()) return;
         int strength = currentTargetRssi == Integer.MIN_VALUE ? 30 : signalPercent(currentTargetRssi);
         long interval = 900L - (long) (strength * 6.5f);
         if (System.currentTimeMillis() - lastBeepAt >= interval) {
             int volume = 25 + (strength * 75 / 100);
-            findTone.setVolume(volume);
+            int toneVolume = Math.max(10, Math.min(100, (volume / 10) * 10));if (findTone == null || findToneVolume != toneVolume) {    if (findTone != null) findTone.release();    findTone = new ToneGenerator(AudioManager.STREAM_MUSIC, toneVolume);    findToneVolume = toneVolume;}
             findTone.startTone(ToneGenerator.TONE_PROP_BEEP, 90);
             lastBeepAt = System.currentTimeMillis();
         }
@@ -558,7 +559,7 @@ public class MainActivity extends Activity {
 
     private void releaseFindTone() {
         if (findTone != null) { try { findTone.stopTone(); findTone.release(); } catch (Exception ignored) { } }
-        findTone = null;
+        findTone = null;        findToneVolume = -1;
     }
 
     private void resetFindFeedback() {
