@@ -466,7 +466,10 @@ public class MainActivity extends Activity {
             boolean exists = false;
             for (TagMap mapping : mappings.values()) if (normaliseSku(mapping.sku).equals(sku)) { exists = true; break; }
             if (!exists) { toast("Wala pang RFID sticker na naka-link sa SKU na iyan."); return false; }
-        } else if (normaliseEpc(target).isEmpty()) { toast("Hindi valid ang EPC Tag number."); return false; }
+        } else {
+            String epc = normaliseEpc(target);
+            if (epc.length() < 4 || epc.length() % 2 != 0) { toast("Hindi valid ang EPC Tag number. Gumamit ng buong hex EPC."); return false; }
+        }
         return true;
     }
 
