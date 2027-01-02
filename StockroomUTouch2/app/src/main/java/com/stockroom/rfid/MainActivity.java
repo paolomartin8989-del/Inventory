@@ -7,8 +7,10 @@ import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
+import android.media.AudioManager;
 import android.media.AudioAttributes;
 import android.media.SoundPool;
+import android.media.ToneGenerator;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -60,7 +62,7 @@ public class MainActivity extends Activity {
     private static final int DARK = Color.rgb(25, 39, 32);
     private static final int MUTED = Color.rgb(111, 126, 116);
     private static final int LINE = Color.rgb(226, 233, 228);
-    private static final int FIND_FEEDBACK_INTERVAL_MS = 50;
+    private static final int FIND_FEEDBACK_INTERVAL_MS = 100;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final LinkedHashSet<String> scanned = new LinkedHashSet<>();
     private final LinkedHashSet<String> observedSetupTags = new LinkedHashSet<>();
@@ -92,6 +94,7 @@ public class MainActivity extends Activity {
     private SoundPool findSoundPool;
     private int findSoundId;
     private boolean findSoundLoaded;
+    private ToneGenerator findToneGenerator;
 
     private final Runnable poller = new Runnable() {
         @Override public void run() {
@@ -105,12 +108,14 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        setVolumeControlStream(AudioManager.STREAM_MUSIC);
         getWindow().setStatusBarColor(Color.rgb(245, 248, 245));
         getWindow().setNavigationBarColor(Color.rgb(245, 248, 245));
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         loadMappings();
         loadRecentSearches();
         buildUi();
+        initFindSound();
         initReader();
         registerTrigger();
     }
@@ -229,6 +234,9 @@ public class MainActivity extends Activity {
         scanButton = button("⌖  Hanapin ang item", true);
         LinearLayout.LayoutParams scanLp = lp(-1, dp(50)); scanLp.topMargin = dp(10); page.addView(scanButton, scanLp);
         scanButton.setOnClickListener(v -> { if (scanning) stopScan(); else startScan(); });
+        Button soundTestButton = button("🔊  Subukan ang tunog", false);
+        LinearLayout.LayoutParams soundTestLp = lp(-1, dp(42)); soundTestLp.topMargin = dp(7); page.addView(soundTestButton, soundTestLp);
+        soundTestButton.setOnClickListener(v -> playSoundPreview());
         results = new LinearLayout(this); results.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams resultLp = lp(-1, -2); resultLp.topMargin = dp(12); page.addView(results, resultLp);
         renderResults();
@@ -979,23 +987,37 @@ public class MainActivity extends Activity {
             return;
         }
 
-        // Match Inventory's locate behavior: silent at or below -80 dBm, then
-        // linearly louder as RSSI rises toward -30 dBm. Without RSSI there is
-        // no reliable proximity signal, so stay silent instead of guessing.
-        if (currentTargetRssi == Integer.MIN_VALUE) {
-            lastBeepAt = 0;
-            return;
-        }
-        float volume = Math.max(0f, Math.min(1f,
-                (80f + rssiAsDbm(currentTargetRssi)) / 50f));
-        if (volume <= 0f || !findSoundLoaded || findSoundPool == null) {
+        // Use a clearly audible floor once the selected tag is detected, then
+        // increase the sound level as RSSI rises. Some UTouch builds omit RSSI
+        // from getTagIDs(); those still get audible locate feedback.
+        float volume = currentTargetRssi == Integer.MIN_VALUE
+                ? 0.65f
+                : Math.max(0f, Math.min(1f, 0.35f + (90f + rssiAsDbm(currentTargetRssi)) / 55f * 0.65f));
+        if (currentTargetRssi != Integer.MIN_VALUE && rssiAsDbm(currentTargetRssi) < -90) {
             lastBeepAt = 0;
             return;
         }
         long now = System.currentTimeMillis();
         if (now - lastBeepAt < FIND_FEEDBACK_INTERVAL_MS) return;
-        findSoundPool.play(findSoundId, volume, volume, 1, 0, 1f);
+        if (!playLocateSound(volume)) return;
         lastBeepAt = now;
+    }
+
+    private void playSoundPreview() {
+        initFindSound();
+        if (playLocateSound(1f)) toast("Sinusubukan ang tunog.");
+        else toast("Hindi makapagpatugtog ng tunog. Tingnan ang media volume ng device.");
+    }
+
+    private boolean playLocateSound(float volume) {
+        if (findSoundLoaded && findSoundPool != null) {
+            int stream = findSoundPool.play(findSoundId, volume, volume, 1, 0, 1f);
+            if (stream != 0) return true;
+        }
+        if (findToneGenerator != null) {
+            return findToneGenerator.startTone(ToneGenerator.TONE_PROP_BEEP, 80);
+        }
+        return false;
     }
 
     private int rssiAsDbm(int rssi) {
@@ -1010,12 +1032,14 @@ public class MainActivity extends Activity {
                 .build();
         findSoundPool = new SoundPool.Builder()
                 .setAudioAttributes(attributes)
-                .setMaxStreams(4)
+                .setMaxStreams(8)
                 .build();
         findSoundPool.setOnLoadCompleteListener((pool, sampleId, status) -> {
-            if (sampleId == findSoundId && status == 0) findSoundLoaded = true;
+            if (status == 0) findSoundLoaded = true;
         });
         findSoundId = findSoundPool.load(this, R.raw.beep_slight, 1);
+        try { findToneGenerator = new ToneGenerator(AudioManager.STREAM_MUSIC, 100); }
+        catch (RuntimeException ignored) { findToneGenerator = null; }
     }
 
     private void resetFindFeedback() {
@@ -1237,6 +1261,7 @@ public class MainActivity extends Activity {
         if (scanning) { try { uhf.stop(); } catch (Exception ignored) { } }
         stopCompass();
         if (findSoundPool != null) { findSoundPool.release(); findSoundPool = null; findSoundLoaded = false; }
+        if (findToneGenerator != null) { findToneGenerator.release(); findToneGenerator = null; }
         if (uhf != null) { try { uhf.close(); } catch (Exception ignored) { } }
         if (scanKeys != null && keyCallback != null) { try { scanKeys.unregisterCallback(keyCallback); } catch (Exception ignored) { } }
         super.onDestroy();
