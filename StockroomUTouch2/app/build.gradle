@@ -1,0 +1,23 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'com.stockroom.rfid'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'com.stockroom.rfid'
+        minSdk 23
+        targetSdk 36
+        versionCode 5
+        versionName '1.4'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    compileOnly files('libs/scankey.jar')
+}
