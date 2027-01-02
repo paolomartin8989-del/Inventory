@@ -3,6 +3,7 @@ package com.stockroom.rfid;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
@@ -16,6 +17,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.graphics.Color;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.text.Editable;
@@ -30,6 +33,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ArrayAdapter;
 import android.widget.LinearLayout;
+import android.widget.ImageView;
 import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
@@ -58,10 +62,13 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 
 public class MainActivity extends Activity {
-    private static final int GREEN = Color.rgb(20, 125, 88);
-    private static final int DARK = Color.rgb(25, 39, 32);
-    private static final int MUTED = Color.rgb(111, 126, 116);
-    private static final int LINE = Color.rgb(226, 233, 228);
+    private static final int GOLD = Color.rgb(255, 199, 0);
+    private static final int GOLD_DARK = Color.rgb(151, 108, 0);
+    private static final int DARK = Color.rgb(20, 20, 20);
+    private static final int MUTED = Color.rgb(104, 104, 104);
+    private static final int LINE = Color.rgb(226, 223, 214);
+    private static final String SETUP_USERNAME = "qwerty";
+    private static final String SETUP_PASSWORD = "1234567890";
     private static final int FIND_FEEDBACK_INTERVAL_MS = 100;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final LinkedHashSet<String> scanned = new LinkedHashSet<>();
@@ -79,11 +86,12 @@ public class MainActivity extends Activity {
     private boolean triggerHeld = false;
     private final LinkedHashSet<String> pendingTags = new LinkedHashSet<>();
     private LinearLayout root, page, results, setupPanel, searchChoices;
-    private TextView status, metrics, setupTag, setupEpcList, signalArrow, signalLevel;
+    private TextView status, metrics, setupTag, setupEpcList, signalArrow, signalLevel, searchModeLabel;
     private EditText groupInput, skuInput, searchTarget;
-    private Spinner groupSpinner, skuSpinner, searchTypeSpinner, searchSkuSpinner, wipeTagSpinner;
+    private Spinner groupSpinner, skuSpinner, searchTypeSpinner, searchGroupSpinner, searchSkuSpinner, wipeTagSpinner;
     private Spinner stockScopeSpinner, stockGroupSpinner, stockSkuSpinner;
     private Button scanButton, setupTab, inventoryTab, searchTab, setupWriteButton, setupClearButton, setupRescanButton, setupImportButton, setupWipeButton, setupDeleteSkuButton, setupDeleteGroupButton;
+    private Button setupLogoutButton;
     private static final int IMPORT_CSV_REQUEST = 73;
     private SensorManager sensorManager;
     private Sensor rotationSensor;
@@ -109,8 +117,8 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
-        getWindow().setStatusBarColor(Color.rgb(245, 248, 245));
-        getWindow().setNavigationBarColor(Color.rgb(245, 248, 245));
+        getWindow().setStatusBarColor(Color.WHITE);
+        getWindow().setNavigationBarColor(Color.WHITE);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         loadMappings();
         loadRecentSearches();
@@ -130,21 +138,28 @@ public class MainActivity extends Activity {
             v.setPadding(dp(20), dp(18) + insets.getSystemWindowInsetTop(), dp(20), dp(24) + insets.getSystemWindowInsetBottom());
             return insets;
         });
-        root.setBackgroundColor(Color.rgb(245, 248, 245));
+        root.setBackgroundColor(Color.WHITE);
         scroll.addView(root);
         setContentView(scroll);
 
-        TextView brand = text("▦  STOCKROOM", 13, GREEN, true);
-        brand.setLetterSpacing(.08f);
-        root.addView(brand);
-        TextView title = text("RFID Inventory", 27, DARK, true);
+        LinearLayout brandRow = new LinearLayout(this);
+        brandRow.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView logo = new ImageView(this);
+        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        logo.setImageBitmap(loadBrandLogo());
+        brandRow.addView(logo, lp(42, 42));
+        TextView brand = text("PIXIES MOTOSUPPLY", 14, DARK, true);
+        brand.setLetterSpacing(.06f);
+        LinearLayout.LayoutParams brandLp = lp(-1, -2); brandLp.leftMargin = dp(9); brandRow.addView(brand, brandLp);
+        root.addView(brandRow, lp(-1, dp(46)));
+        TextView title = text("INVENTORY", 27, DARK, true);
         LinearLayout.LayoutParams titleLp = lp(-1, -2); titleLp.topMargin = dp(8); root.addView(title, titleLp);
-        status = text("Sinusubukan buksan ang UTouch 2 RFID…", 12, MUTED, false);
+        status = text("RFID Scanner Status: CONNECTING…", 12, MUTED, false);
         LinearLayout.LayoutParams stLp = lp(-1, -2); stLp.topMargin = dp(5); root.addView(status, stLp);
 
         LinearLayout tabs = new LinearLayout(this); tabs.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams tabLp = lp(-1, -2); tabLp.topMargin = dp(20); root.addView(tabs, tabLp);
-        inventoryTab = button("Stock", true); searchTab = button("Hanapin", false); setupTab = button("Setup", false);
+        inventoryTab = button("COUNT", true); searchTab = button("HANAPIN", false); setupTab = button("SETUP", false);
         LinearLayout.LayoutParams first = new LinearLayout.LayoutParams(0, dp(42), 1); first.rightMargin = dp(4); tabs.addView(inventoryTab, first);
         LinearLayout.LayoutParams middle = new LinearLayout.LayoutParams(0, dp(42), 1); middle.leftMargin = dp(4); middle.rightMargin = dp(4); tabs.addView(searchTab, middle);
         LinearLayout.LayoutParams last = new LinearLayout.LayoutParams(0, dp(42), 1); last.leftMargin = dp(4); tabs.addView(setupTab, last);
@@ -158,11 +173,11 @@ public class MainActivity extends Activity {
     private void showInventory() {
         if (scanning) stopScan();
         setupMode = false; searchMode = false; styleTab(inventoryTab, true); styleTab(searchTab, false); styleTab(setupTab, false); page.removeAllViews();
-        cardHeading(page, "Stock count", "Piliin kung lahat, isang group, o isang SKU lang ang bibilangin.");
+        cardHeading(page, "STOCK COUNT", "Piliin kung lahat, isang group, o isang SKU lang ang bibilangin.");
         LinearLayout filterPanel = new LinearLayout(this); filterPanel.setOrientation(LinearLayout.VERTICAL); filterPanel.setPadding(dp(14), dp(13), dp(14), dp(13)); decorate(filterPanel, Color.WHITE, LINE, 13);
         LinearLayout.LayoutParams filterLp = lp(-1, -2); filterLp.topMargin = dp(11); page.addView(filterPanel, filterLp);
-        label(filterPanel, "BILANGIN ANG");
-        stockScopeSpinner = spinner(new String[] {"Lahat ng stock", "Isang Group", "Isang SKU"}); filterPanel.addView(stockScopeSpinner, lp(-1, dp(46)));
+        label(filterPanel, "COUNT");
+        stockScopeSpinner = spinner(new String[] {"ALL STOCKS", "GROUP", "SKU"}); filterPanel.addView(stockScopeSpinner, lp(-1, dp(46)));
         gap(filterPanel, 8); label(filterPanel, "PILIIN ANG GROUP");
         stockGroupSpinner = spinner(inventoryGroupOptions()); filterPanel.addView(stockGroupSpinner, lp(-1, dp(46)));
         stockGroupSpinner.setVisibility(View.GONE);
@@ -190,7 +205,7 @@ public class MainActivity extends Activity {
         });
         metrics = text("0 tag ang nabasa", 12, MUTED, false);
         addCard(page, metrics);
-        scanButton = button("▶  Simulan ang scan", true);
+        scanButton = button("SCAN", true);
         LinearLayout.LayoutParams scanLp = lp(-1, dp(50)); scanLp.topMargin = dp(12); page.addView(scanButton, scanLp);
         scanButton.setOnClickListener(v -> { if (scanning) stopScan(); else startScan(); });
         results = new LinearLayout(this); results.setOrientation(LinearLayout.VERTICAL);
@@ -203,20 +218,42 @@ public class MainActivity extends Activity {
     private void showSearch() {
         if (scanning) stopScan();
         setupMode = false; searchMode = true; styleTab(inventoryTab, false); styleTab(searchTab, true); styleTab(setupTab, false); page.removeAllViews();
-        cardHeading(page, "Hanapin ang item", "I-search ang SKU o EPC. Piliin ang resulta, saka i-scan para sundan ang signal.");
+        cardHeading(page, "ITEM", "Piliin ang SKU o EPC TAG, saka pindutin ang SEARCH para hanapin.");
         LinearLayout searchPanel = new LinearLayout(this); searchPanel.setOrientation(LinearLayout.VERTICAL); searchPanel.setPadding(dp(15), dp(15), dp(15), dp(15)); decorate(searchPanel, Color.WHITE, LINE, 14);
         LinearLayout.LayoutParams panelLp = lp(-1, -2); panelLp.topMargin = dp(11); page.addView(searchPanel, panelLp);
         label(searchPanel, "HANAPIN GAMIT ANG");
-        searchTypeSpinner = spinner(new String[] {"SKU", "EPC Tag number"}); searchPanel.addView(searchTypeSpinner, lp(-1, dp(46)));
-        gap(searchPanel, 10); label(searchPanel, "SEARCH");
-        searchTarget = input("Maghanap ng SKU"); searchPanel.addView(searchTarget, lp(-1, dp(48)));
+        searchTypeSpinner = spinner(new String[] {"SKU", "EPC TAG"}); searchPanel.addView(searchTypeSpinner, lp(-1, dp(46)));
+        gap(searchPanel, 10);
+        searchModeLabel = text("SKU", 10, MUTED, true); searchPanel.addView(searchModeLabel);
+        LinearLayout searchSkuFields = new LinearLayout(this); searchSkuFields.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams searchFieldsLp = lp(-1, -2); searchFieldsLp.topMargin = dp(5); searchPanel.addView(searchSkuFields, searchFieldsLp);
+        searchSkuFields.addView(spinnerLabel("GROUP"));
+        searchGroupSpinner = spinner(searchGroupOptions()); searchSkuFields.addView(searchGroupSpinner, lp(-1, dp(46)));
+        gap(searchSkuFields, 8); searchSkuFields.addView(spinnerLabel("SKU"));
+        searchSkuSpinner = spinner(searchSkuOptionsForGroup(selectedSearchGroup())); searchSkuFields.addView(searchSkuSpinner, lp(-1, dp(46)));
+        searchTarget = input("EPC TAG"); searchPanel.addView(searchTarget, lp(-1, dp(48)));
+        searchTarget.setVisibility(View.GONE);
         searchChoices = new LinearLayout(this); searchChoices.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams choicesLp = lp(-1, -2); choicesLp.topMargin = dp(8); page.addView(searchChoices, choicesLp);
         searchTypeSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
-                searchTarget.setHint(position == 0 ? "Maghanap ng SKU" : "Ilagay o i-paste ang EPC number");
+                boolean skuMode = position == 0;
+                searchModeLabel.setText(skuMode ? "SKU" : "EPC");
+                searchSkuFields.setVisibility(skuMode ? View.VISIBLE : View.GONE);
+                searchTarget.setVisibility(skuMode ? View.GONE : View.VISIBLE);
+                searchTarget.setHint("Ilagay o i-paste ang EPC TAG number");
                 searchTarget.setText(""); resetFindFeedback(); renderSearchChoices();
             }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) { }
+        });
+        searchGroupSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
+                refreshSearchSkuOptions(null); resetFindFeedback();
+            }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) { }
+        });
+        searchSkuSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) { resetFindFeedback(); }
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent) { }
         });
         searchTarget.addTextChangedListener(new TextWatcher() {
@@ -229,26 +266,35 @@ public class MainActivity extends Activity {
         addCard(page, metrics);
         LinearLayout signalCard = new LinearLayout(this); signalCard.setGravity(Gravity.CENTER_VERTICAL); signalCard.setOrientation(LinearLayout.HORIZONTAL); signalCard.setPadding(dp(14), dp(10), dp(14), dp(10)); decorate(signalCard, Color.WHITE, LINE, 12);
         LinearLayout.LayoutParams signalLp = lp(-1, dp(86)); signalLp.topMargin = dp(10); page.addView(signalCard, signalLp);
-        signalArrow = text("↑", 46, GREEN, true); signalArrow.setGravity(Gravity.CENTER); signalCard.addView(signalArrow, lp(62, -1));
+        signalArrow = text("↑", 46, GOLD_DARK, true); signalArrow.setGravity(Gravity.CENTER); signalCard.addView(signalArrow, lp(62, -1));
         signalLevel = text("Signal guide\nHanda nang maghanap", 13, MUTED, false); LinearLayout.LayoutParams signalTextLp = new LinearLayout.LayoutParams(0, -2, 1); signalTextLp.leftMargin = dp(10); signalCard.addView(signalLevel, signalTextLp);
-        scanButton = button("⌖  Hanapin ang item", true);
+        scanButton = button("SEARCH", true);
         LinearLayout.LayoutParams scanLp = lp(-1, dp(50)); scanLp.topMargin = dp(10); page.addView(scanButton, scanLp);
         scanButton.setOnClickListener(v -> { if (scanning) stopScan(); else startScan(); });
-        Button soundTestButton = button("🔊  Subukan ang tunog", false);
+        Button soundTestButton = button("SOUND", false);
         LinearLayout.LayoutParams soundTestLp = lp(-1, dp(42)); soundTestLp.topMargin = dp(7); page.addView(soundTestButton, soundTestLp);
         soundTestButton.setOnClickListener(v -> playSoundPreview());
         results = new LinearLayout(this); results.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams resultLp = lp(-1, -2); resultLp.topMargin = dp(12); page.addView(results, resultLp);
         renderResults();
-        TextView hint = text("Tahimik kapag mahina o malayo ang signal. Palakas nang palakas ang beep habang tumataas ang RSSI. Iikot nang dahan-dahan para sundan ang pinakamalakas na heading sa arrow.", 11, MUTED, false);
+        TextView hint = text("Kapag may nadetect na RFID TAG, sundan ang tunog at arrow para mahanap ang item.", 11, MUTED, false);
         LinearLayout.LayoutParams hintLp = lp(-1, -2); hintLp.topMargin = dp(12); page.addView(hint, hintLp);
     }
 
     private void showSetup() {
+        if (!hasSetupAccess()) { showSetupLoginDialog(); return; }
         if (scanning) stopScan();
         setupMode = true; searchMode = false; styleTab(inventoryTab, false); styleTab(searchTab, false); styleTab(setupTab, true); page.removeAllViews();
-        cardHeading(page, "I-set up ang mga RFID sticker", "Pumili ng group at SKU, saka i-scan ang isa o maraming sticker.");
-        setupImportButton = button("⇧  Import CSV ng Group at SKU", false);
+        cardHeading(page, "RFID STICKERS", "Pumili ng group at SKU, saka i-scan ang isa o maraming sticker.");
+        setupLogoutButton = button("LOG OUT", false);
+        LinearLayout.LayoutParams logoutLp = lp(-1, dp(40)); logoutLp.topMargin = dp(9); page.addView(setupLogoutButton, logoutLp);
+        setupLogoutButton.setOnClickListener(v -> {
+            getSharedPreferences("stockroom", MODE_PRIVATE).edit().putBoolean("setup_logged_in", false).apply();
+            setupMode = false;
+            toast("Na-log out sa SETUP.");
+            showInventory();
+        });
+        setupImportButton = button("IMPORT CSV", false);
         LinearLayout.LayoutParams importLp = lp(-1, dp(44)); importLp.topMargin = dp(11); page.addView(setupImportButton, importLp);
         setupImportButton.setOnClickListener(v -> openCatalogCsvPicker());
         setupPanel = new LinearLayout(this); setupPanel.setOrientation(LinearLayout.VERTICAL); setupPanel.setPadding(dp(15), dp(15), dp(15), dp(15));
@@ -282,32 +328,67 @@ public class MainActivity extends Activity {
         setupDeleteGroupButton = button("Delete Group", false); LinearLayout.LayoutParams deleteGroupLp = new LinearLayout.LayoutParams(0, -1, 1); deleteGroupLp.leftMargin = dp(4); deleteActions.addView(setupDeleteGroupButton, deleteGroupLp);
         setupDeleteSkuButton.setOnClickListener(v -> confirmDeleteSelectedSku());
         setupDeleteGroupButton.setOnClickListener(v -> confirmDeleteSelectedGroup());
-        Button pick = button("⌁  I-scan ang mga sticker", false); scanButton = pick; LinearLayout.LayoutParams pickLp = lp(-1, dp(46)); pickLp.topMargin = dp(14); setupPanel.addView(pick, pickLp);
+        Button pick = button("SCAN", false); scanButton = pick; LinearLayout.LayoutParams pickLp = lp(-1, dp(46)); pickLp.topMargin = dp(14); setupPanel.addView(pick, pickLp);
         setupTag = text(setupSummary(), 12, MUTED, true); LinearLayout.LayoutParams tagLp = lp(-1, -2); tagLp.topMargin = dp(11); setupPanel.addView(setupTag, tagLp);
         setupEpcList = text(setupEpcSummary(), 11, DARK, false); LinearLayout.LayoutParams epcLp = lp(-1, -2); epcLp.topMargin = dp(7); setupPanel.addView(setupEpcList, epcLp);
-        label(setupPanel, "PUMILI NG ISANG EPC PARA ALISIN ANG SKU LINK");
+        label(setupPanel, "EPC TAG");
         wipeTagSpinner = spinner(wipeTagOptions()); LinearLayout.LayoutParams wipeSpinnerLp = lp(-1, dp(46)); wipeSpinnerLp.topMargin = dp(5); setupPanel.addView(wipeTagSpinner, wipeSpinnerLp);
-        LinearLayout tagActions = new LinearLayout(this); tagActions.setOrientation(LinearLayout.HORIZONTAL); LinearLayout.LayoutParams actionsLp = lp(-1, dp(42)); actionsLp.topMargin = dp(10); setupPanel.addView(tagActions, actionsLp);
-        setupClearButton = button("CLEAR", false); tagActions.addView(setupClearButton, new LinearLayout.LayoutParams(0, -1, 1));
-        setupRescanButton = button("↻  I-scan ulit", false); LinearLayout.LayoutParams rescanLp = new LinearLayout.LayoutParams(0, -1, 1); rescanLp.leftMargin = dp(8); tagActions.addView(setupRescanButton, rescanLp);
-        setupWipeButton = button("⌫  Alisin ang SKU link", false); LinearLayout.LayoutParams wipeLp = lp(-1, dp(44)); wipeLp.topMargin = dp(8); setupPanel.addView(setupWipeButton, wipeLp);
-        setupWriteButton = button("✎  Isulat at i-link ang mga tag", true); LinearLayout.LayoutParams writeLp = lp(-1, dp(48)); writeLp.topMargin = dp(14); setupPanel.addView(setupWriteButton, writeLp);
+        setupClearButton = button("CLEAR", false); LinearLayout.LayoutParams clearLp = lp(-1, dp(42)); clearLp.topMargin = dp(10); setupPanel.addView(setupClearButton, clearLp);
+        setupWipeButton = button("WIPE", false); LinearLayout.LayoutParams wipeLp = lp(-1, dp(44)); wipeLp.topMargin = dp(8); setupPanel.addView(setupWipeButton, wipeLp);
+        setupWriteButton = button("WRITE", true); LinearLayout.LayoutParams writeLp = lp(-1, dp(48)); writeLp.topMargin = dp(14); setupPanel.addView(setupWriteButton, writeLp);
         setupWriteButton.setEnabled(!pendingTags.isEmpty());
         setupClearButton.setEnabled(!observedSetupTags.isEmpty() || !pendingTags.isEmpty());
         setupWipeButton.setEnabled(!observedSetupTags.isEmpty());
         pick.setOnClickListener(v -> { if (scanning) stopScan(); else startScan(); }); setupWriteButton.setOnClickListener(v -> writeAndSave());
-        setupClearButton.setOnClickListener(v -> clearSetupTags()); setupRescanButton.setOnClickListener(v -> rescanSetupTags()); setupWipeButton.setOnClickListener(v -> confirmWipeSelectedTag());
+        setupClearButton.setOnClickListener(v -> clearSetupTags()); setupWipeButton.setOnClickListener(v -> confirmWipeSelectedTag());
         refreshDeleteButtons();
-        TextView note = text("CSV columns: Group,SKU. I-save bilang CSV UTF-8 mula sa Google Sheets o Excel. Ang pag-alis ng SKU link o pag-delete ng SKU/Group ay hindi nagbabago sa EPC Tag number.", 11, MUTED, false);
+        TextView note = text("CSV columns: Group,SKU. I-save bilang CSV UTF-8 mula sa Google Sheets o Excel. Ang WIPE ay nag-aalis lang ng SKU link; hindi binabago ang EPC TAG number.", 11, MUTED, false);
         LinearLayout.LayoutParams noteLp = lp(-1, -2); noteLp.topMargin = dp(14); page.addView(note, noteLp);
+    }
+
+    private boolean hasSetupAccess() {
+        return getSharedPreferences("stockroom", MODE_PRIVATE).getBoolean("setup_logged_in", false);
+    }
+
+    private void showSetupLoginDialog() {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(20), dp(8), dp(20), dp(4));
+        TextView userLabel = text("USERNAME", 10, MUTED, true);
+        form.addView(userLabel);
+        EditText username = input("Username");
+        LinearLayout.LayoutParams usernameLp = lp(-1, dp(48)); usernameLp.topMargin = dp(5); form.addView(username, usernameLp);
+        TextView passwordLabel = text("PASSWORD", 10, MUTED, true);
+        LinearLayout.LayoutParams passwordLabelLp = lp(-1, -2); passwordLabelLp.topMargin = dp(12); form.addView(passwordLabel, passwordLabelLp);
+        EditText password = input("Password");
+        password.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        LinearLayout.LayoutParams passwordLp = lp(-1, dp(48)); passwordLp.topMargin = dp(5); form.addView(password, passwordLp);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("SETUP LOGIN")
+                .setView(form)
+                .setNegativeButton("CANCEL", (d, which) -> { })
+                .setPositiveButton("LOG IN", null)
+                .create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (SETUP_USERNAME.equals(username.getText().toString().trim())
+                    && SETUP_PASSWORD.equals(password.getText().toString())) {
+                getSharedPreferences("stockroom", MODE_PRIVATE).edit().putBoolean("setup_logged_in", true).apply();
+                dialog.dismiss();
+                showSetup();
+            } else {
+                password.setText("");
+                password.setError("Mali ang username o password.");
+            }
+        }));
+        dialog.show();
     }
 
     private void initReader() {
         try {
             uhf = new UhfBridge(this);
-            status.setText("UTouch 2 RFID reader: handa na"); status.setTextColor(GREEN);
+            status.setText("RFID Scanner Status: READY"); status.setTextColor(GOLD_DARK);
         } catch (Exception e) {
-            status.setText("Hindi mabuksan ang UHF service ng UTouch 2");
+            status.setText("RFID Scanner Status: NOT READY");
             status.setTextColor(Color.rgb(176, 78, 49));
             toast("Hindi makita ang UTouch 2 UHF service. Tingnan kung naka-enable ang RFID service.");
         }
@@ -338,7 +419,7 @@ public class MainActivity extends Activity {
         if (uhf == null) { toast("Hindi konektado ang UHF reader."); return; }
         if (scanning) return;
         if (searchMode && !validateSearchTarget()) return;
-        if (searchMode) rememberSearchTarget(new SearchTarget(searchTypeSpinner.getSelectedItemPosition(), currentSearchTarget()));
+        if (searchMode) rememberSearchTarget(new SearchTarget(searchTypeSpinner.getSelectedItemPosition(), currentSearchTarget(), selectedSearchGroup()));
         scanned.clear();
         currentRssiByEpc.clear(); currentTargetRssi = Integer.MIN_VALUE; lastBeepAt = 0;
         if (searchMode) { bestTargetRssi = Integer.MIN_VALUE; bestHeading = Float.NaN; startCompass(); }
@@ -346,7 +427,7 @@ public class MainActivity extends Activity {
             if (searchMode) initFindSound();
             if (!uhf.start()) { stopCompass(); toast("Hindi nasimulan ang RFID scan."); return; }
             scanning = true;
-            if (scanButton != null) scanButton.setText(setupMode ? "■  Ihinto at ihanda ang mga tag" : (searchMode ? "■  Ihinto ang paghahanap" : "■  Ihinto ang scan"));
+            if (scanButton != null) scanButton.setText(setupMode ? "STOP SCAN" : (searchMode ? "STOP SEARCH" : "STOP SCAN"));
             if (metrics != null && !setupMode) metrics.setText(searchMode ? "Naghahanap ng mga sticker…" : "Nagbabasa ng RFID tags…");
             if (searchMode) updateFindDisplay();
             handler.post(poller);
@@ -358,7 +439,7 @@ public class MainActivity extends Activity {
         try { uhf.stop(); readCurrentTags(); } catch (Exception e) { toast("Hindi malinis na nahinto ang scan."); }
         scanning = false; handler.removeCallbacks(poller);
         if (searchMode) stopCompass();
-        if (scanButton != null) scanButton.setText(setupMode ? "⌁  I-scan ang mga sticker" : (searchMode ? "⌖  Hanapin ang item" : "▶  Simulan ang scan"));
+        if (scanButton != null) scanButton.setText(searchMode ? "SEARCH" : "SCAN");
         renderResults();
         if (setupMode) {
             if (scanned.isEmpty()) toast("Walang tag na nabasa. Ilapit ang sticker at subukan ulit.");
@@ -494,7 +575,7 @@ public class MainActivity extends Activity {
             if (searchTypeSpinner != null && searchTypeSpinner.getSelectedItemPosition() == 1) {
                 for (String epc : scanned) { TextView epcRow = text("EPC  " + epc, 10, MUTED, false); LinearLayout.LayoutParams epcLp = lp(-1, -2); epcLp.topMargin = dp(6); card.addView(epcRow, epcLp); }
             }
-            TextView detected = text("Nadetect ngayon malapit sa RFID reader", 11, GREEN, false);
+            TextView detected = text("Nadetect ngayon malapit sa RFID reader", 11, GOLD_DARK, false);
             LinearLayout.LayoutParams detectedLp = lp(-1, -2); detectedLp.topMargin = dp(9); card.addView(detected, detectedLp);
         }
         if (unlinked > 0) {
@@ -505,6 +586,11 @@ public class MainActivity extends Activity {
 
     private void renderSearchChoices() {
         if (searchChoices == null || searchTarget == null || searchTypeSpinner == null) return;
+        if (searchTypeSpinner.getSelectedItemPosition() == 0) {
+            searchChoices.setVisibility(View.GONE);
+            return;
+        }
+        searchChoices.setVisibility(View.VISIBLE);
         searchChoices.removeAllViews();
         int type = searchTypeSpinner.getSelectedItemPosition();
         String query = searchTarget.getText().toString().trim();
@@ -580,8 +666,8 @@ public class MainActivity extends Activity {
     private String searchTargetSubtitle(SearchTarget target) {
         if (target.type == 1) {
             TagMap mapping = mappings.get(target.value);
-            if (mapping == null) return "EPC Tag number";
-            return "EPC Tag  •  " + mapping.sku + "  •  " + mapping.group;
+            if (mapping == null) return "EPC TAG";
+            return "EPC TAG  •  " + mapping.sku + "  •  " + mapping.group;
         }
         Set<String> groups = new LinkedHashSet<>();
         int tagCount = 0;
@@ -602,7 +688,7 @@ public class MainActivity extends Activity {
         }
         int start = haystack.indexOf(needle);
         if (start >= 0 && needle.length() > 0 && start + needle.length() <= styled.length()) {
-            styled.setSpan(new ForegroundColorSpan(GREEN), start, start + needle.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            styled.setSpan(new ForegroundColorSpan(GOLD_DARK), start, start + needle.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             styled.setSpan(new StyleSpan(Typeface.BOLD), start, start + needle.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         return styled;
@@ -612,14 +698,15 @@ public class MainActivity extends Activity {
         if (target == null || target.value == null || target.value.trim().isEmpty()) return;
         for (int i = recentSearches.size() - 1; i >= 0; i--) {
             SearchTarget old = recentSearches.get(i);
-            if (old.type == target.type && old.value.equalsIgnoreCase(target.value)) recentSearches.remove(i);
+            if (old.type == target.type && old.value.equalsIgnoreCase(target.value)
+                    && old.group.equalsIgnoreCase(target.group)) recentSearches.remove(i);
         }
-        recentSearches.add(0, new SearchTarget(target.type, target.value.trim()));
+        recentSearches.add(0, new SearchTarget(target.type, target.value.trim(), target.group));
         while (recentSearches.size() > 7) recentSearches.remove(recentSearches.size() - 1);
         JSONArray saved = new JSONArray();
         for (SearchTarget recent : recentSearches) {
             JSONObject value = new JSONObject();
-            try { value.put("type", recent.type); value.put("value", recent.value); saved.put(value); } catch (Exception ignored) { }
+            try { value.put("type", recent.type); value.put("value", recent.value); value.put("group", recent.group); saved.put(value); } catch (Exception ignored) { }
         }
         getSharedPreferences("stockroom", MODE_PRIVATE).edit().putString("recent_searches", saved.toString()).apply();
     }
@@ -631,7 +718,7 @@ public class MainActivity extends Activity {
                 JSONObject value = saved.getJSONObject(i);
                 int type = value.optInt("type", 0);
                 String target = value.optString("value", "").trim();
-                if ((type == 0 || type == 1) && !target.isEmpty()) recentSearches.add(new SearchTarget(type, target));
+                if ((type == 0 || type == 1) && !target.isEmpty()) recentSearches.add(new SearchTarget(type, target, value.optString("group", "")));
             }
         } catch (Exception ignored) { }
     }
@@ -704,7 +791,7 @@ public class MainActivity extends Activity {
 
     private List<String> wipeTagOptions() {
         List<String> options = new ArrayList<>();
-        options.add("Pumili ng EPC tag");
+        options.add("Pumili ng EPC TAG");
         options.addAll(observedSetupTags);
         return options;
     }
@@ -712,14 +799,14 @@ public class MainActivity extends Activity {
     private void confirmWipeSelectedTag() {
         if (scanning) stopScan();
         if (wipeTagSpinner == null || wipeTagSpinner.getSelectedItemPosition() <= 0) {
-            toast("Pumili muna ng isang EPC tag."); return;
+            toast("Pumili muna ng EPC TAG."); return;
         }
         String epc = String.valueOf(wipeTagSpinner.getSelectedItem());
         new AlertDialog.Builder(this)
-                .setTitle("Alisin ang SKU link?")
-                .setMessage("Mawawala lang ang SKU link ng " + epc + ". Mananatili ang EPC Tag number na ito sa RFID sticker.")
-                .setNegativeButton("Kanselahin", null)
-                .setPositiveButton("Alisin ang link", (dialog, which) -> unlinkSkuFromTag(epc))
+                .setTitle("WIPE SKU LINK?")
+                .setMessage("Mawawala lang ang SKU link ng " + epc + ". Mananatili ang EPC TAG number na ito sa RFID sticker.")
+                .setNegativeButton("CANCEL", null)
+                .setPositiveButton("WIPE", (dialog, which) -> unlinkSkuFromTag(epc))
                 .show();
     }
 
@@ -728,14 +815,14 @@ public class MainActivity extends Activity {
         if (current == null || current.sku.isEmpty()) {
             pendingTags.remove(epc);
             refreshSetupTagUi();
-            toast("Walang naka-link na SKU. Hindi binago ang EPC Tag number.");
+            toast("Walang naka-link na SKU. Hindi binago ang EPC TAG number.");
             return;
         }
         mappings.remove(epc);
         pendingTags.remove(epc);
         saveMappings();
         refreshSetupTagUi();
-        toast("Naalis ang SKU link. Hindi binago ang EPC Tag number.");
+        toast("Naalis ang SKU link. Hindi binago ang EPC TAG number.");
     }
 
     private void confirmDeleteSelectedSku() {
@@ -749,8 +836,8 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle("Delete SKU?")
                 .setMessage("Tatanggalin ang " + sku + " sa " + group + " at aalisin ang SKU link ng " + linkedText + ". Mananatili ang EPC number ng mga sticker.")
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Delete SKU", (dialog, which) -> deleteSku(group, sku))
+                .setNegativeButton("CANCEL", null)
+                .setPositiveButton("DELETE SKU", (dialog, which) -> deleteSku(group, sku))
                 .show();
     }
 
@@ -775,8 +862,8 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle("Delete Group?")
                 .setMessage("Tatanggalin ang " + group + ", kasama ang " + skuCount + " SKU at ang SKU link ng " + linkedTags + " sticker. Mananatili ang EPC numbers sa mga sticker.")
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Delete Group", (dialog, which) -> deleteGroup(group))
+                .setNegativeButton("CANCEL", null)
+                .setPositiveButton("DELETE GROUP", (dialog, which) -> deleteGroup(group))
                 .show();
     }
 
@@ -897,15 +984,16 @@ public class MainActivity extends Activity {
 
     private boolean validateSearchTarget() {
         String target = currentSearchTarget();
-        if (target.isEmpty()) { toast("Piliin kung SKU o EPC ang hahanapin, at ilagay ang halaga."); return false; }
+        if (target.isEmpty()) { toast("Pumili muna ng group at SKU, o ilagay ang EPC TAG."); return false; }
         if (searchTypeSpinner != null && searchTypeSpinner.getSelectedItemPosition() == 0) {
             String sku = normaliseSku(target);
+            String group = normaliseGroup(selectedSearchGroup());
             boolean exists = false;
-            for (TagMap mapping : mappings.values()) if (normaliseSku(mapping.sku).equals(sku)) { exists = true; break; }
-            if (!exists) { toast("Wala pang RFID sticker na naka-link sa SKU na iyan."); return false; }
+            for (TagMap mapping : mappings.values()) if (normaliseSku(mapping.sku).equals(sku) && normaliseGroup(mapping.group).equals(group)) { exists = true; break; }
+            if (!exists) { toast("Wala pang RFID sticker na naka-link sa napiling SKU."); return false; }
         } else {
             String epc = normaliseEpc(target);
-            if (epc.length() < 4 || epc.length() % 2 != 0) { toast("Hindi valid ang EPC Tag number. Gumamit ng buong hex EPC."); return false; }
+            if (epc.length() < 4 || epc.length() % 2 != 0) { toast("Hindi valid ang EPC TAG. Gumamit ng buong hex EPC."); return false; }
         }
         return true;
     }
@@ -915,7 +1003,8 @@ public class MainActivity extends Activity {
         if (target.isEmpty()) return false;
         if (searchTypeSpinner != null && searchTypeSpinner.getSelectedItemPosition() == 1) return normaliseEpc(target).equals(normaliseEpc(epc));
         TagMap mapping = mappings.get(epc);
-        return mapping != null && normaliseSku(mapping.sku).equals(normaliseSku(target));
+        return mapping != null && normaliseSku(mapping.sku).equals(normaliseSku(target))
+                && normaliseGroup(mapping.group).equals(normaliseGroup(selectedSearchGroup()));
     }
 
     private boolean isStrongerSignal(int candidate, int current) {
@@ -1090,6 +1179,33 @@ public class MainActivity extends Activity {
         return result;
     }
 
+    private List<String> searchGroupOptions() {
+        return inventoryGroupOptions();
+    }
+
+    private List<String> searchSkuOptionsForGroup(String group) {
+        List<String> options = new ArrayList<>();
+        if (group == null || group.trim().isEmpty() || group.equalsIgnoreCase("Wala pang group")) {
+            options.add("Wala pang SKU");
+            return options;
+        }
+        for (String sku : skuOptionsForGroup(group)) if (!sku.startsWith("＋")) options.add(sku);
+        if (options.isEmpty()) options.add("Wala pang SKU");
+        return options;
+    }
+
+    private void refreshSearchSkuOptions(String selectSku) {
+        if (searchSkuSpinner == null) return;
+        List<String> options = searchSkuOptionsForGroup(selectedSearchGroup());
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, options);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        searchSkuSpinner.setAdapter(adapter);
+        int selected = 0;
+        if (selectSku != null) for (int i = 0; i < options.size(); i++)
+            if (normaliseSku(options.get(i)).equals(normaliseSku(selectSku))) { selected = i; break; }
+        searchSkuSpinner.setSelection(selected);
+    }
+
     private List<String> inventoryGroupOptions() {
         List<String> options = groupOptions();
         if (!options.isEmpty() && options.get(options.size() - 1).startsWith("＋")) options.remove(options.size() - 1);
@@ -1135,7 +1251,19 @@ public class MainActivity extends Activity {
     }
 
     private String currentSearchTarget() {
+        if (searchTypeSpinner != null && searchTypeSpinner.getSelectedItemPosition() == 0) {
+            Object selected = searchSkuSpinner == null ? null : searchSkuSpinner.getSelectedItem();
+            if (selected == null) return "";
+            String sku = String.valueOf(selected).trim();
+            return sku.toLowerCase(Locale.US).startsWith("wala pang") ? "" : sku;
+        }
         return searchTarget == null ? "" : searchTarget.getText().toString().trim();
+    }
+
+    private String selectedSearchGroup() {
+        if (searchGroupSpinner == null || searchGroupSpinner.getSelectedItem() == null) return "";
+        String group = String.valueOf(searchGroupSpinner.getSelectedItem()).trim();
+        return group.toLowerCase(Locale.US).startsWith("wala pang") ? "" : group;
     }
 
     private boolean isNewSkuSelected() {
@@ -1224,6 +1352,12 @@ public class MainActivity extends Activity {
         TextView h = text(title, 18, DARK, true); into.addView(h);
         TextView s = text(subtitle, 11, MUTED, false); LinearLayout.LayoutParams lp = lp(-1, -2); lp.topMargin = dp(5); into.addView(s, lp);
     }
+    private TextView spinnerLabel(String value) {
+        TextView view = text(value, 10, MUTED, true);
+        LinearLayout.LayoutParams p = lp(-1, -2); p.bottomMargin = dp(5);
+        view.setLayoutParams(p);
+        return view;
+    }
     private void label(LinearLayout into, String s) { TextView t = text(s, 10, MUTED, true); into.addView(t); }
     private Spinner spinner(String[] options) { List<String> values = new ArrayList<>(); Collections.addAll(values, options); return spinner(values); }
     private Spinner spinner(List<String> options) {
@@ -1235,19 +1369,30 @@ public class MainActivity extends Activity {
         return s;
     }
     private EditText input(String hint) {
-        EditText e = new EditText(this); e.setSingleLine(true); e.setTextSize(13); e.setTextColor(DARK); e.setHintTextColor(Color.rgb(157, 168, 160)); e.setHint(hint); e.setPadding(dp(11), 0, dp(11), 0);
+        EditText e = new EditText(this); e.setSingleLine(true); e.setTextSize(13); e.setTextColor(DARK); e.setHintTextColor(Color.rgb(145, 145, 145)); e.setHint(hint); e.setPadding(dp(11), 0, dp(11), 0);
         GradientDrawable bg = new GradientDrawable(); bg.setColor(Color.WHITE); bg.setCornerRadius(dp(8)); bg.setStroke(dp(1), LINE); e.setBackground(bg); return e;
     }
     private Button button(String label, boolean primary) {
         Button b = new Button(this); b.setAllCaps(false); b.setText(label); b.setTextSize(13); b.setTypeface(Typeface.DEFAULT, Typeface.BOLD); b.setPadding(dp(12), 0, dp(12), 0); styleButton(b, primary); return b;
     }
     private void styleButton(Button b, boolean primary) {
-        GradientDrawable bg = new GradientDrawable(); bg.setCornerRadius(dp(9)); bg.setColor(primary ? GREEN : Color.WHITE); bg.setStroke(dp(1), primary ? GREEN : LINE); b.setBackground(bg); b.setTextColor(primary ? Color.WHITE : DARK);
+        GradientDrawable bg = new GradientDrawable(); bg.setCornerRadius(dp(9)); bg.setColor(primary ? GOLD : Color.WHITE); bg.setStroke(dp(1), primary ? GOLD : LINE); b.setBackground(bg); b.setTextColor(DARK);
     }
     private void styleTab(Button b, boolean active) { styleButton(b, active); }
     private TextView text(String s, int size, int color, boolean bold) { TextView t = new TextView(this); t.setText(s); t.setTextSize(size); t.setTextColor(color); if (bold) t.setTypeface(Typeface.DEFAULT, Typeface.BOLD); return t; }
     private void addCard(LinearLayout into, View content) { LinearLayout box = new LinearLayout(this); box.setPadding(dp(14), dp(14), dp(14), dp(14)); box.addView(content); decorate(box, Color.WHITE, LINE, 12); LinearLayout.LayoutParams p = lp(-1, -2); p.topMargin = dp(10); into.addView(box, p); }
     private void decorate(View v, int fill, int stroke, int radius) { GradientDrawable bg = new GradientDrawable(); bg.setColor(fill); bg.setCornerRadius(dp(radius)); bg.setStroke(dp(1), stroke); v.setBackground(bg); }
+    private Bitmap loadBrandLogo() {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeResource(getResources(), R.drawable.pixies_logo, bounds);
+        int sample = 1;
+        while (Math.max(bounds.outWidth, bounds.outHeight) / sample > 512) sample *= 2;
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inSampleSize = sample;
+        options.inPreferredConfig = Bitmap.Config.ARGB_8888;
+        return BitmapFactory.decodeResource(getResources(), R.drawable.pixies_logo, options);
+    }
     private void gap(LinearLayout into, int height) { View v = new View(this); into.addView(v, lp(1, dp(height))); }
     private LinearLayout.LayoutParams lp(int w, int h) { return new LinearLayout.LayoutParams(w < 0 ? w : dp(w), h < 0 ? h : dp(h)); }
     private int dp(int v) { return (int)(v * getResources().getDisplayMetrics().density + .5f); }
@@ -1275,7 +1420,11 @@ public class MainActivity extends Activity {
         @Override public String toString() { return group.isEmpty() ? sku : sku + "  •  " + group; }
     }
     private static class DetectedTag { final String epc; final Integer rssi; DetectedTag(String id, Integer signal) { epc=id; rssi=signal; } }
-    private static class SearchTarget { final int type; final String value; SearchTarget(int t, String v) { type=t; value=v; } }
+    private static class SearchTarget {
+        final int type; final String value; final String group;
+        SearchTarget(int t, String v) { this(t, v, ""); }
+        SearchTarget(int t, String v, String g) { type=t; value=v; group=g == null ? "" : g; }
+    }
 
     private static class UhfBridge {
         private final Object service;
