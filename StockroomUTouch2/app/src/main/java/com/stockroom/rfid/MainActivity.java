@@ -88,7 +88,7 @@ public class MainActivity extends Activity {
     private LinearLayout root, page, results, setupPanel, searchChoices;
     private TextView status, metrics, setupTag, setupEpcList, signalArrow, signalLevel, searchModeLabel;
     private EditText groupInput, skuInput, searchTarget;
-    private Spinner groupSpinner, skuSpinner, searchTypeSpinner, searchGroupSpinner, searchSkuSpinner, wipeTagSpinner;
+    private Spinner groupSpinner, skuSpinner, searchTypeSpinner, searchGroupSpinner, searchSkuSpinner, wipeTagSpinner, setupScanModeSpinner;
     private Spinner stockScopeSpinner, stockGroupSpinner, stockSkuSpinner;
     private Button scanButton, setupTab, inventoryTab, searchTab, setupWriteButton, setupClearButton, setupRescanButton, setupImportButton, setupWipeButton, setupDeleteSkuButton, setupDeleteGroupButton;
     private Button setupLogoutButton;
@@ -108,6 +108,10 @@ public class MainActivity extends Activity {
         @Override public void run() {
             if (!scanning) return;
             readCurrentTags();
+            if (setupMode && isSingleSetupScan() && !scanned.isEmpty()) {
+                stopScan();
+                return;
+            }
             renderResults();
             if (searchMode) playSearchFeedback();
             handler.postDelayed(this, 50);
@@ -328,6 +332,11 @@ public class MainActivity extends Activity {
         setupDeleteGroupButton = button("Delete Group", false); LinearLayout.LayoutParams deleteGroupLp = new LinearLayout.LayoutParams(0, -1, 1); deleteGroupLp.leftMargin = dp(4); deleteActions.addView(setupDeleteGroupButton, deleteGroupLp);
         setupDeleteSkuButton.setOnClickListener(v -> confirmDeleteSelectedSku());
         setupDeleteGroupButton.setOnClickListener(v -> confirmDeleteSelectedGroup());
+        gap(setupPanel, 10); label(setupPanel, "SCAN MODE");
+        setupScanModeSpinner = spinner(new String[] {"MULTIPLE", "SINGLE"});
+        LinearLayout.LayoutParams scanModeLp = lp(-1, dp(46)); scanModeLp.topMargin = dp(5); setupPanel.addView(setupScanModeSpinner, scanModeLp);
+        TextView scanModeHint = text("MULTIPLE scans many stickers. SINGLE stops after the first tag.", 10, MUTED, false);
+        LinearLayout.LayoutParams scanModeHintLp = lp(-1, -2); scanModeHintLp.topMargin = dp(5); setupPanel.addView(scanModeHint, scanModeHintLp);
         Button pick = button("SCAN", false); scanButton = pick; LinearLayout.LayoutParams pickLp = lp(-1, dp(46)); pickLp.topMargin = dp(14); setupPanel.addView(pick, pickLp);
         setupTag = text(setupSummary(), 12, MUTED, true); LinearLayout.LayoutParams tagLp = lp(-1, -2); tagLp.topMargin = dp(11); setupPanel.addView(setupTag, tagLp);
         setupEpcList = text(setupEpcSummary(), 11, DARK, false); LinearLayout.LayoutParams epcLp = lp(-1, -2); epcLp.topMargin = dp(7); setupPanel.addView(setupEpcList, epcLp);
@@ -418,6 +427,10 @@ public class MainActivity extends Activity {
     private void startScan() {
         if (uhf == null) { toast("Hindi konektado ang UHF reader."); return; }
         if (scanning) return;
+        if (setupMode && isSingleSetupScan() && !pendingTags.isEmpty()) {
+            toast("Pindutin muna ang WRITE para i-link ang nag-iisang tag bago mag-scan ulit.");
+            return;
+        }
         if (searchMode && !validateSearchTarget()) return;
         if (searchMode) rememberSearchTarget(new SearchTarget(searchTypeSpinner.getSelectedItemPosition(), currentSearchTarget(), selectedSearchGroup()));
         scanned.clear();
@@ -475,10 +488,20 @@ public class MainActivity extends Activity {
                     } else if (Float.isNaN(bestHeading) && !Float.isNaN(currentHeading)) bestHeading = currentHeading;
                 }
                 updateFindDisplay();
+            } else if (setupMode) {
+                if (isSingleSetupScan()) {
+                    if (scanned.isEmpty() && !found.isEmpty()) scanned.add(found.get(0).epc);
+                } else {
+                    for (DetectedTag tag : found) scanned.add(tag.epc);
+                }
             } else {
                 for (DetectedTag tag : found) scanned.add(tag.epc);
             }
         } catch (Exception ignored) { }
+    }
+
+    private boolean isSingleSetupScan() {
+        return setupScanModeSpinner != null && setupScanModeSpinner.getSelectedItemPosition() == 1;
     }
 
     private void renderResults() {
