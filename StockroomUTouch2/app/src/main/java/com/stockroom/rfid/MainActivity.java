@@ -7,8 +7,8 @@ import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
-import android.media.AudioManager;
-import android.media.ToneGenerator;
+import android.media.AudioAttributes;
+import android.media.SoundPool;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -60,10 +60,7 @@ public class MainActivity extends Activity {
     private static final int DARK = Color.rgb(25, 39, 32);
     private static final int MUTED = Color.rgb(111, 126, 116);
     private static final int LINE = Color.rgb(226, 233, 228);
-    private static final int FIND_SILENT_BELOW = 30;
-    private static final int FIND_MIN_VOLUME = 12;
-    private static final int FIND_MAX_VOLUME = 100;
-    private static final int FIND_VOLUME_STEP = 5;
+    private static final int FIND_FEEDBACK_INTERVAL_MS = 50;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final LinkedHashSet<String> scanned = new LinkedHashSet<>();
     private final LinkedHashSet<String> observedSetupTags = new LinkedHashSet<>();
@@ -92,8 +89,9 @@ public class MainActivity extends Activity {
     private float currentHeading = Float.NaN, bestHeading = Float.NaN;
     private int bestTargetRssi = Integer.MIN_VALUE, currentTargetRssi = Integer.MIN_VALUE;
     private long lastBeepAt = 0;
-    private ToneGenerator findTone;
-    private int findToneVolume = -1;
+    private SoundPool findSoundPool;
+    private int findSoundId;
+    private boolean findSoundLoaded;
 
     private final Runnable poller = new Runnable() {
         @Override public void run() {
@@ -101,7 +99,7 @@ public class MainActivity extends Activity {
             readCurrentTags();
             renderResults();
             if (searchMode) playSearchFeedback();
-            handler.postDelayed(this, 100);
+            handler.postDelayed(this, 50);
         }
     };
 
@@ -234,7 +232,7 @@ public class MainActivity extends Activity {
         results = new LinearLayout(this); results.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams resultLp = lp(-1, -2); resultLp.topMargin = dp(12); page.addView(results, resultLp);
         renderResults();
-        TextView hint = text("Itutok at dahan-dahang iikot ang UTouch 2. Bibilis at tataas ang tono kapag lumalakas ang signal. Ginagabayan ng arrow ang direksyong may pinakamalakas na nabasang signal.", 11, MUTED, false);
+        TextView hint = text("Tahimik kapag mahina o malayo ang signal. Palakas nang palakas ang beep habang tumataas ang RSSI. Iikot nang dahan-dahan para sundan ang pinakamalakas na heading sa arrow.", 11, MUTED, false);
         LinearLayout.LayoutParams hintLp = lp(-1, -2); hintLp.topMargin = dp(12); page.addView(hint, hintLp);
     }
 
@@ -337,20 +335,21 @@ public class MainActivity extends Activity {
         currentRssiByEpc.clear(); currentTargetRssi = Integer.MIN_VALUE; lastBeepAt = 0;
         if (searchMode) { bestTargetRssi = Integer.MIN_VALUE; bestHeading = Float.NaN; startCompass(); }
         try {
+            if (searchMode) initFindSound();
             if (!uhf.start()) { stopCompass(); toast("Hindi nasimulan ang RFID scan."); return; }
             scanning = true;
             if (scanButton != null) scanButton.setText(setupMode ? "■  Ihinto at ihanda ang mga tag" : (searchMode ? "■  Ihinto ang paghahanap" : "■  Ihinto ang scan"));
             if (metrics != null && !setupMode) metrics.setText(searchMode ? "Naghahanap ng mga sticker…" : "Nagbabasa ng RFID tags…");
             if (searchMode) updateFindDisplay();
             handler.post(poller);
-        } catch (Exception e) { stopCompass(); releaseFindTone(); toast("RFID scan error: " + safeMessage(e)); }
+        } catch (Exception e) { stopCompass(); toast("RFID scan error: " + safeMessage(e)); }
     }
 
     private void stopScan() {
         if (!scanning) return;
         try { uhf.stop(); readCurrentTags(); } catch (Exception e) { toast("Hindi malinis na nahinto ang scan."); }
         scanning = false; handler.removeCallbacks(poller);
-        if (searchMode) { stopCompass(); releaseFindTone(); }
+        if (searchMode) stopCompass();
         if (scanButton != null) scanButton.setText(setupMode ? "⌁  I-scan ang mga sticker" : (searchMode ? "⌖  Hanapin ang item" : "▶  Simulan ang scan"));
         renderResults();
         if (setupMode) {
@@ -970,50 +969,53 @@ public class MainActivity extends Activity {
     }
 
     private int signalPercent(int rssi) {
-        if (rssi >= 0) return Math.max(0, Math.min(100, rssi));
-        return Math.max(0, Math.min(100, (rssi + 90) * 2));
+        float fraction = (80f + rssiAsDbm(rssi)) / 50f;
+        return Math.round(Math.max(0f, Math.min(1f, fraction)) * 100f);
     }
 
     private void playSearchFeedback() {
-        if (!scanning || scanned.isEmpty() || currentTargetRssi == Integer.MIN_VALUE) {
-            releaseFindTone();
+        if (!scanning || scanned.isEmpty()) {
             lastBeepAt = 0;
             return;
         }
 
-        int strength = signalPercent(currentTargetRssi);
-        if (strength < FIND_SILENT_BELOW) {
-            releaseFindTone();
+        // Match Inventory's locate behavior: silent at or below -80 dBm, then
+        // linearly louder as RSSI rises toward -30 dBm. Without RSSI there is
+        // no reliable proximity signal, so stay silent instead of guessing.
+        if (currentTargetRssi == Integer.MIN_VALUE) {
             lastBeepAt = 0;
             return;
         }
-
-        int proximity = Math.max(0, Math.min(100,
-                Math.round((strength - FIND_SILENT_BELOW) * 100f / (100 - FIND_SILENT_BELOW))));
-        int volume = FIND_MIN_VOLUME + Math.round((FIND_MAX_VOLUME - FIND_MIN_VOLUME) * proximity / 100f);
-        volume = Math.max(FIND_MIN_VOLUME, Math.min(FIND_MAX_VOLUME,
-                Math.round(volume / (float) FIND_VOLUME_STEP) * FIND_VOLUME_STEP));
-        long interval = 900L - Math.round(proximity * 7.2f);
-        int duration = 90 + Math.round(proximity * 0.6f);
+        float volume = Math.max(0f, Math.min(1f,
+                (80f + rssiAsDbm(currentTargetRssi)) / 50f));
+        if (volume <= 0f || !findSoundLoaded || findSoundPool == null) {
+            lastBeepAt = 0;
+            return;
+        }
         long now = System.currentTimeMillis();
-        if (now - lastBeepAt < interval) return;
-
-        if (findTone == null || findToneVolume != volume) {
-            releaseFindTone();
-            try {
-                findTone = new ToneGenerator(AudioManager.STREAM_ALARM, volume);
-                findToneVolume = volume;
-            } catch (Exception ignored) { return; }
-        }
-        int tone = proximity >= 70 ? ToneGenerator.TONE_PROP_BEEP2 : ToneGenerator.TONE_PROP_BEEP;
-        findTone.startTone(tone, duration);
+        if (now - lastBeepAt < FIND_FEEDBACK_INTERVAL_MS) return;
+        findSoundPool.play(findSoundId, volume, volume, 1, 0, 1f);
         lastBeepAt = now;
     }
 
-    private void releaseFindTone() {
-        if (findTone != null) { try { findTone.stopTone(); findTone.release(); } catch (Exception ignored) { } }
-        findTone = null;
-        findToneVolume = -1;
+    private int rssiAsDbm(int rssi) {
+        return rssi > 0 ? -rssi : rssi;
+    }
+
+    private void initFindSound() {
+        if (findSoundPool != null) return;
+        AudioAttributes attributes = new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build();
+        findSoundPool = new SoundPool.Builder()
+                .setAudioAttributes(attributes)
+                .setMaxStreams(4)
+                .build();
+        findSoundPool.setOnLoadCompleteListener((pool, sampleId, status) -> {
+            if (sampleId == findSoundId && status == 0) findSoundLoaded = true;
+        });
+        findSoundId = findSoundPool.load(this, R.raw.beep_slight, 1);
     }
 
     private void resetFindFeedback() {
@@ -1233,7 +1235,8 @@ public class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         if (scanning) { try { uhf.stop(); } catch (Exception ignored) { } }
-        stopCompass(); releaseFindTone();
+        stopCompass();
+        if (findSoundPool != null) { findSoundPool.release(); findSoundPool = null; findSoundLoaded = false; }
         if (uhf != null) { try { uhf.close(); } catch (Exception ignored) { } }
         if (scanKeys != null && keyCallback != null) { try { scanKeys.unregisterCallback(keyCallback); } catch (Exception ignored) { } }
         super.onDestroy();
@@ -1288,7 +1291,13 @@ public class MainActivity extends Activity {
                 try {
                     Object value = tag.getClass().getMethod(name).invoke(tag);
                     if (value instanceof Number) return ((Number) value).intValue();
-                    if (value != null) return Integer.parseInt(String.valueOf(value));
+                    if (value != null) {
+                        String text = String.valueOf(value).trim();
+                        try { return Integer.parseInt(text); } catch (NumberFormatException ignored) { }
+                        try { return (int) Math.round(Double.parseDouble(text)); } catch (NumberFormatException ignored) { }
+                        String numeric = text.replaceAll(".*?([-+]?\\d+(?:\\.\\d+)?).*", "$1");
+                        try { return (int) Math.round(Double.parseDouble(numeric)); } catch (NumberFormatException ignored) { }
+                    }
                 } catch (Exception ignored) { }
             }
             return null;
