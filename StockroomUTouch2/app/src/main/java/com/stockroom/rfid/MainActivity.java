@@ -60,6 +60,10 @@ public class MainActivity extends Activity {
     private static final int DARK = Color.rgb(25, 39, 32);
     private static final int MUTED = Color.rgb(111, 126, 116);
     private static final int LINE = Color.rgb(226, 233, 228);
+    private static final int FIND_SILENT_BELOW = 30;
+    private static final int FIND_MIN_VOLUME = 12;
+    private static final int FIND_MAX_VOLUME = 100;
+    private static final int FIND_VOLUME_STEP = 5;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final LinkedHashSet<String> scanned = new LinkedHashSet<>();
     private final LinkedHashSet<String> observedSetupTags = new LinkedHashSet<>();
@@ -971,21 +975,39 @@ public class MainActivity extends Activity {
     }
 
     private void playSearchFeedback() {
-        if (scanned.isEmpty()) return;
-        int strength = currentTargetRssi == Integer.MIN_VALUE ? 30 : signalPercent(currentTargetRssi);
-        long interval = 700L - (long) (strength * 5L);
-        if (System.currentTimeMillis() - lastBeepAt >= interval) {
-            if (findTone == null) {
-                try {
-                    findTone = new ToneGenerator(AudioManager.STREAM_ALARM, 100);
-                    findToneVolume = 100;
-                } catch (Exception ignored) { return; }
-            }
-            int tone = strength >= 55 ? ToneGenerator.TONE_PROP_BEEP2 : ToneGenerator.TONE_PROP_BEEP;
-            int duration = 135 + Math.round(strength * 0.65f);
-            findTone.startTone(tone, duration);
-            lastBeepAt = System.currentTimeMillis();
+        if (!scanning || scanned.isEmpty() || currentTargetRssi == Integer.MIN_VALUE) {
+            releaseFindTone();
+            lastBeepAt = 0;
+            return;
         }
+
+        int strength = signalPercent(currentTargetRssi);
+        if (strength < FIND_SILENT_BELOW) {
+            releaseFindTone();
+            lastBeepAt = 0;
+            return;
+        }
+
+        int proximity = Math.max(0, Math.min(100,
+                Math.round((strength - FIND_SILENT_BELOW) * 100f / (100 - FIND_SILENT_BELOW))));
+        int volume = FIND_MIN_VOLUME + Math.round((FIND_MAX_VOLUME - FIND_MIN_VOLUME) * proximity / 100f);
+        volume = Math.max(FIND_MIN_VOLUME, Math.min(FIND_MAX_VOLUME,
+                Math.round(volume / (float) FIND_VOLUME_STEP) * FIND_VOLUME_STEP));
+        long interval = 900L - Math.round(proximity * 7.2f);
+        int duration = 90 + Math.round(proximity * 0.6f);
+        long now = System.currentTimeMillis();
+        if (now - lastBeepAt < interval) return;
+
+        if (findTone == null || findToneVolume != volume) {
+            releaseFindTone();
+            try {
+                findTone = new ToneGenerator(AudioManager.STREAM_ALARM, volume);
+                findToneVolume = volume;
+            } catch (Exception ignored) { return; }
+        }
+        int tone = proximity >= 70 ? ToneGenerator.TONE_PROP_BEEP2 : ToneGenerator.TONE_PROP_BEEP;
+        findTone.startTone(tone, duration);
+        lastBeepAt = now;
     }
 
     private void releaseFindTone() {
